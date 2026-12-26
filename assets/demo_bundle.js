@@ -1,4 +1,4 @@
-/* 離線降級示範快照（僅當無法 fetch ./data/fundamental_index.json 時啟用，例如 file:// 直接雙擊開啟）。 */
+/* tw-fundamental-lab v1.1 離線降級示範快照（僅當無法 fetch ./data/fundamental_index.json 時啟用，例如 file:// 直接雙擊開啟）。 */
 (function (root) {
   "use strict";
   const rd = ["2025-12-26", "2026-03-27", "2026-06-26", "2026-09-25", "2026-12-24"];
@@ -56,8 +56,8 @@
     updated_at: "2026-12-26T00:00:00+08:00",
     trade_date: "2026-12-24",
     self_eps: [
-      { code: "3105", name: "穩懋", date: "2026-12-24", period: "115年11月", rev_m: 2104, pretax_m: 842, ni_m: 771, eps: 1.82, eps_yoy: null, par_note: "", vd: 1, bm: 0, ind: "24" },
-      { code: "3147", name: "大綜", date: "2026-12-22", period: "115年11月", rev_m: 1969.97, pretax_m: 136.82, ni_m: 109.46, eps: 2.51, eps_yoy: 221, par_note: "", vd: 1, bm: 0, ind: "30" },
+      { code: "3105", name: "穩懋", date: "2026-12-24", period: "115年11月", rev_m: 2104, pretax_m: 842, ni_m: 771, eps: 1.82, eps_yoy: 130.4, par_note: "", last_q_eps: 4.56, last_q_key: "26Q3", surprise_tag: "⚖️ 符合上季水準", vd: 1, bm: 0, ind: "24" },
+      { code: "3147", name: "大綜", date: "2026-12-22", period: "115年11月", rev_m: 1969.97, pretax_m: 136.82, ni_m: 109.46, eps: 2.51, eps_yoy: 221, par_note: "", last_q_eps: 6.09, last_q_key: "26Q3", surprise_tag: "⚖️ 符合上季水準", vd: 1, bm: 0, ind: "30" },
     ],
     insider_sells: [],
     conferences: [

@@ -26,7 +26,7 @@
       if (meta) meta.setAttribute('content', mode === 'light' ? 'light' : 'dark');
     })();
   </script>
-  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v1.0｜tw-fundamental-lab</title>
+  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v1.1｜tw-fundamental-lab</title>
   <meta name="theme-color" content="#050914" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -111,11 +111,54 @@
       backdrop-filter: blur(5px);
     }
     dialog:not([open]) { display: none; }
+    #stockModal[open] {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    @media (max-width: 639px) {
+      #stockModal[open] {
+        width: 100vw;
+        max-width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100vh;
+        max-height: 100dvh;
+        margin: 0;
+        border-radius: 0;
+        border: 0;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+    }
+    @media (min-width: 640px) {
+      #stockModal[open] {
+        width: min(1040px, 95vw);
+        max-width: 95vw;
+        max-height: 92vh;
+        max-height: 92dvh;
+        margin: auto;
+        border-radius: 1rem;
+      }
+    }
     .table-sticky { border-collapse: separate; border-spacing: 0; }
     .table-sticky thead th {
       position: sticky;
       top: 0;
       z-index: 3;
+      background-color: var(--surface-card);
+    }
+    .table-sticky th.col-sticky-first {
+      position: sticky;
+      left: 0;
+      top: 0;
+      z-index: 4;
+      background-color: var(--surface-card);
+    }
+    .table-sticky td.col-sticky-first {
+      position: sticky;
+      left: 0;
+      z-index: 2;
       background-color: var(--surface-card);
     }
     button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
@@ -168,7 +211,7 @@
         <div class="min-w-0">
           <h1 class="text-sm sm:text-base font-bold tracking-tight truncate">
             台股飆股 30 秒白話基本面
-            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v1.0</span>
+            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v1.1</span>
           </h1>
           <p id="headerMetaText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">漲停後點進來 · 免算 PE 估值溫度計 · 真業績 vs 空氣局 · 4 盞財報排雷燈</p>
         </div>
@@ -256,6 +299,21 @@
             <option value="L">僅上市</option>
             <option value="O">僅上櫃</option>
           </select>
+          <select id="sortSelect" aria-label="排序方式"
+                  class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 font-medium">
+            <option value="composite">⭐ 動能×業績綜合</option>
+            <option value="rs">🔥 RS 強弱由高到低</option>
+            <option value="yoy">🚀 營收 YoY 由高到低</option>
+            <option value="cheap">💎 估值最便宜優先</option>
+          </select>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 cursor-pointer select-none">
+            <input id="filterExcludeConstruction" type="checkbox" checked class="rounded accent-sky-500" />
+            <span>🏗️ 排除營建交屋波動</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 cursor-pointer select-none">
+            <input id="filterStrongRs" type="checkbox" class="rounded accent-rose-500" />
+            <span>⚡ 只看強勢股 (RS ≥ 70)</span>
+          </label>
           <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 cursor-pointer select-none">
             <input id="filterExcludeRed" type="checkbox" class="rounded accent-emerald-500" />
             <span>🛡️ 排除紅燈排雷</span>
@@ -277,28 +335,28 @@
     </footer>
   </main>
 
-  <!-- 個股「30 秒白話體檢詳情」原生 Dialog -->
-  <dialog id="stockModal" class="w-[min(1040px,96vw)] max-h-[92vh] rounded-2xl p-0 shadow-2xl overflow-hidden">
-    <div class="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
-      <div id="modalHeaderTitle" class="min-w-0 flex items-center gap-2 flex-wrap">
-        <span class="font-bold text-base">載入中…</span>
+  <!-- 個股「30 秒白話體檢詳情」原生 Dialog（v1.1 手機 100dvh 全可視螢幕安全抽屜） -->
+  <dialog id="stockModal" class="p-0 shadow-2xl">
+    <div id="modalHeaderBar" class="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+      <div id="modalHeaderTitle" class="min-w-0 flex items-center gap-1.5 truncate">
+        <span class="font-bold text-base truncate">載入中…</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button id="copyAiPromptBtn" type="button"
-                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-sm transition whitespace-nowrap">
-          🤖 <span class="hidden sm:inline">一鍵複製</span> AI 研報
+                class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-sm transition whitespace-nowrap">
+          🤖 <span class="sm:hidden">AI</span><span class="hidden sm:inline">一鍵複製 AI 研報</span>
         </button>
         <a id="modalScreenerLink" href="https://traderdreamk.github.io/tw-stock-screener/" target="_blank" rel="noopener noreferrer"
-           class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium transition whitespace-nowrap">
-          ↗ 看 K 線籌碼
+           class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium transition whitespace-nowrap">
+          📈 <span class="sm:hidden">K線</span><span class="hidden sm:inline">看 K 線籌碼</span>
         </a>
         <button id="closeModalBtn" type="button" aria-label="關閉視窗"
-                class="p-1.5 rounded-lg hover:bg-slate-200/80 dark:hover:bg-slate-800 transition">
+                class="p-1.5 rounded-lg hover:bg-slate-200/80 dark:hover:bg-slate-800 transition shrink-0">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
     </div>
-    <div id="modalBody" class="overflow-y-auto max-h-[calc(92vh-60px)] p-4 sm:p-5 space-y-5 scroll-thin">
+    <div id="modalBody" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-5 scroll-thin">
       <div class="py-12 text-center text-sm text-slate-400">載入個股資料中…</div>
     </div>
   </dialog>

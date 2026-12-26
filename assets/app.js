@@ -1,4 +1,4 @@
-/* tw-fundamental-lab v1.0 前端邏輯（30 秒白話基本面・營收＆估值翻譯機） */
+/* tw-fundamental-lab v1.1 前端邏輯（30 秒白話基本面・營收＆估值翻譯機） */
 (function (root) {
   "use strict";
 
@@ -171,7 +171,9 @@
       lines.push("");
       lines.push("## 五、近期注意股單月自結 EPS 速報");
       for (const s of d.se) {
-        lines.push(`- ${s.date} 公告 **${s.period}**：單月營收 ${s.rev_m ?? "—"} 億/百萬（依公告）、單月自結 EPS **${s.eps} 元**（YoY ${formatPctSigned(s.eps_yoy)}）${s.par_note ? ` [${s.par_note}]` : ""}`);
+        const cmpTxt = s.last_q_eps !== null && s.last_q_eps !== undefined ? `｜vs 上季 ${s.last_q_key || ""} EPS ${formatNum(s.last_q_eps, 2)} 元` : "";
+        const tagTxt = s.surprise_tag ? `｜${s.surprise_tag}` : "";
+        lines.push(`- ${s.date} 公告 **${s.period}**：單月營收 ${s.rev_m ?? "—"} 百萬、單月自結 EPS **${s.eps} 元**（YoY ${formatPctSigned(s.eps_yoy)}）${cmpTxt}${tagTxt}${s.par_note ? ` [${s.par_note}]` : ""}`);
       }
     }
     if ((d.cf || []).length) {
@@ -204,6 +206,63 @@
     return { list, byCode };
   }
 
+  function computeCompositeScore(row) {
+    if (!row) return -999;
+    const rs = row.rs !== null && row.rs !== undefined && Number.isFinite(Number(row.rs)) ? Number(row.rs) : 45;
+    const y3Raw = row.y3 !== null && row.y3 !== undefined && Number.isFinite(Number(row.y3)) ? Number(row.y3) : 0;
+    const ryRaw = row.ry !== null && row.ry !== undefined && Number.isFinite(Number(row.ry)) ? Number(row.ry) : 0;
+    const y3 = Math.max(-50, Math.min(150, y3Raw));
+    const ry = Math.max(-50, Math.min(150, ryRaw));
+    const hi = Number(row.hi || 0);
+    const hiBonus = hi >= 24 ? 15 : hi >= 12 ? 10 : hi >= 6 ? 5 : 0;
+    const rdBonus = row.rd === 1 ? 10 : row.rd === -1 ? -5 : 0;
+    const vdBonus = row.vd === 1 ? 12 : 0;
+    const redPen = (row.bm || 0) > 0 ? 18 : 0;
+    return +(rs * 0.55 + y3 * 0.22 + ry * 0.15 + hiBonus + rdBonus + vdBonus - redPen).toFixed(2);
+  }
+
+  function sortStockRows(list, sortMode) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    const mode = sortMode || "composite";
+    if (mode === "rs") {
+      return arr.sort((a, b) => ((b.rs ?? -1) - (a.rs ?? -1)) || (computeCompositeScore(b) - computeCompositeScore(a)));
+    }
+    if (mode === "yoy") {
+      const capYoy = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? -9999 : Math.min(300, Number(v)));
+      return arr.sort((a, b) => (capYoy(b.ry) - capYoy(a.ry)) || ((b.rs ?? -1) - (a.rs ?? -1)));
+    }
+    if (mode === "cheap") {
+      const valPct = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? 999 : Number(v));
+      return arr.sort((a, b) => (valPct(a.vp) - valPct(b.vp)) || (computeCompositeScore(b) - computeCompositeScore(a)));
+    }
+    return arr.sort((a, b) => (computeCompositeScore(b) - computeCompositeScore(a)) || ((b.rs ?? -1) - (a.rs ?? -1)));
+  }
+
+  function clampSeriesForPlot(values, minVal, maxVal) {
+    const raw = [];
+    const plotted = [];
+    let clampedCount = 0;
+    for (const v of (Array.isArray(values) ? values : [])) {
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) {
+        raw.push(null);
+        plotted.push(null);
+        continue;
+      }
+      const n = Number(v);
+      raw.push(n);
+      if (n > maxVal) {
+        plotted.push(maxVal);
+        clampedCount += 1;
+      } else if (n < minVal) {
+        plotted.push(minVal);
+        clampedCount += 1;
+      } else {
+        plotted.push(n);
+      }
+    }
+    return { plotted, raw, clampedCount };
+  }
+
   // 匯出純函式給測試套件使用
   const exportsObj = {
     escHtml,
@@ -214,6 +273,9 @@
     buildPersonalEcoSummary,
     buildAiReportPrompt,
     decodeIndexRows,
+    computeCompositeScore,
+    sortStockRows,
+    clampSeriesForPlot,
     VERDICT_META,
   };
   root.__TW_FUND_EXPORTS__ = exportsObj;
@@ -450,7 +512,10 @@
     return {
       ind: document.getElementById("filterIndustry")?.value || "",
       mkt: document.getElementById("filterMarket")?.value || "",
+      noCon: document.getElementById("filterExcludeConstruction") ? Boolean(document.getElementById("filterExcludeConstruction").checked) : true,
+      strongRs: Boolean(document.getElementById("filterStrongRs")?.checked),
       noRed: Boolean(document.getElementById("filterExcludeRed")?.checked),
+      sort: document.getElementById("sortSelect")?.value || "composite",
       kw: String(document.getElementById("tableFilterInput")?.value || "").trim().toLowerCase(),
     };
   }
@@ -459,12 +524,23 @@
     if (!row) return false;
     if (f.ind && row.i !== f.ind) return false;
     if (f.mkt && row.m !== f.mkt) return false;
+    if (f.noCon && row.i === "14") return false;
+    if (f.strongRs && (row.rs === null || row.rs === undefined || Number(row.rs) < 70)) return false;
     if (f.noRed && (row.bm || 0) > 0) return false;
     if (f.kw) {
       const hay = `${row.c} ${row.n}`.toLowerCase();
       if (!hay.includes(f.kw)) return false;
     }
     return true;
+  }
+
+  function rsCellHtml(rs) {
+    if (rs === null || rs === undefined || !Number.isFinite(Number(rs))) {
+      return `<span class="text-slate-400">—</span>`;
+    }
+    const n = Number(rs);
+    const cls = n >= 80 ? "text-rose-600 dark:text-rose-400 font-bold" : n >= 70 ? "text-amber-600 dark:text-amber-400 font-bold" : "text-slate-500 dark:text-slate-400";
+    return `<span class="font-mono text-xs ${cls}">${n}</span>`;
   }
 
   function verdictBadgeHtml(vdInt) {
@@ -491,6 +567,16 @@
     return `<div class="inline-flex items-center gap-1 whitespace-nowrap"><span class="font-mono text-[11px] font-semibold">${m} ${valTxt}</span><span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${z.badge}">${pctTxt}</span></div>`;
   }
 
+  function surpriseBadgeHtml(tag) {
+    if (!tag) return "";
+    let cls = "bg-slate-500/15 text-slate-600 dark:text-slate-300";
+    if (tag.includes("爆表") || tag.includes("優於")) cls = "bg-rose-500/15 text-rose-600 dark:text-rose-300";
+    else if (tag.includes("轉盈")) cls = "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+    else if (tag.includes("見光死") || tag.includes("虧損")) cls = "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+    else if (tag.includes("低於")) cls = "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+    return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${cls}">${escHtml(tag)}</span>`;
+  }
+
   function renderActiveTab() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.getAttribute("data-tab") === state.currentTab;
@@ -499,25 +585,26 @@
         ? "tab-btn px-3 py-1.5 rounded-xl font-semibold transition bg-sky-600 text-white shadow-sm"
         : "tab-btn px-3 py-1.5 rounded-xl font-semibold transition bg-slate-100/90 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300";
     });
+    const sortEl = document.getElementById("sortSelect");
+    if (sortEl) {
+      const showSort = state.currentTab === "strong" || state.currentTab === "rev_high";
+      sortEl.classList.toggle("hidden", !showSort);
+    }
     const host = document.getElementById("tabTableHost");
     const cntBadge = document.getElementById("tableCountBadge");
     if (!host) return;
     const f = getFilters();
 
     if (state.currentTab === "strong") {
-      const list = state.rows
-        .filter((r) => (r.vd === 1 || r.vd === 2) && passesStockFilter(r, f))
-        .sort((a, b) => (a.vd - b.vd) || ((b.acc ?? -999) - (a.acc ?? -999)) || ((b.y3 ?? -999) - (a.y3 ?? -999)))
-        .slice(0, 120);
-      if (cntBadge) cntBadge.textContent = `顯示 ${list.length} 檔`;
+      const filtered = state.rows.filter((r) => (r.vd === 1 || r.vd === 2) && passesStockFilter(r, f));
+      const list = sortStockRows(filtered, f.sort).slice(0, 120);
+      if (cntBadge) cntBadge.textContent = `顯示 ${list.length} / ${filtered.length} 檔`;
       host.innerHTML = buildStockTableHtml(list, "strong");
     } else if (state.currentTab === "rev_high") {
       const notes = state.index?.rev_notes || {};
-      const list = state.rows
-        .filter((r) => (r.hi || 0) >= 6 && passesStockFilter(r, f))
-        .sort((a, b) => (b.hi - a.hi) || ((b.ry ?? -999) - (a.ry ?? -999)))
-        .slice(0, 120);
-      if (cntBadge) cntBadge.textContent = `創 6 個月↑新高 ${list.length} 檔`;
+      const filtered = state.rows.filter((r) => (r.hi || 0) >= 6 && passesStockFilter(r, f));
+      const list = sortStockRows(filtered, f.sort).slice(0, 120);
+      if (cntBadge) cntBadge.textContent = `創 6 個月↑新高 ${filtered.length} 檔`;
       host.innerHTML = buildRevHighTableHtml(list, notes);
     } else if (state.currentTab === "self_eps") {
       const raw = state.alerts?.self_eps || [];
@@ -525,7 +612,7 @@
         const row = state.byCode.get(it.code);
         if (row) return passesStockFilter(row, f);
         if (f.kw) return `${it.code} ${it.name}`.toLowerCase().includes(f.kw);
-        return !f.ind && !f.mkt;
+        return !f.ind && !f.mkt && !f.strongRs;
       });
       if (cntBadge) cntBadge.textContent = `近 45 天共 ${list.length} 筆`;
       host.innerHTML = buildSelfEpsTableHtml(list);
@@ -535,14 +622,14 @@
         const row = state.byCode.get(it.c);
         if (row) return passesStockFilter(row, f);
         if (f.kw) return `${it.c} ${it.n} ${it.topic}`.toLowerCase().includes(f.kw);
-        return !f.ind && !f.mkt;
+        return !f.ind && !f.mkt && !f.strongRs;
       });
       if (cntBadge) cntBadge.textContent = `近期／未來 ${list.length} 場`;
       host.innerHTML = buildConfTableHtml(list);
     } else if (state.currentTab === "risks") {
       const sells = (state.alerts?.insider_sells || []).filter((it) => {
         const row = state.byCode.get(it.c);
-        return row ? passesStockFilter(row, f) : (!f.ind && !f.mkt);
+        return row ? passesStockFilter(row, { ...f, noRed: false, noCon: false }) : (!f.ind && !f.mkt && !f.strongRs);
       });
       const highPl = state.rows
         .filter((r) => (r.pl || 0) >= 35 && passesStockFilter(r, { ...f, noRed: false }))
@@ -561,10 +648,11 @@
     if (!list.length) return `<div class="p-10 text-center text-sm text-slate-400">查無符合條件之個股，請放寬篩選條件。</div>`;
     const body = list.map((r) => `
       <tr data-open-code="${escHtml(r.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 cursor-pointer transition">
-        <td class="px-3 py-2.5 whitespace-nowrap">
+        <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 whitespace-nowrap">
           <div class="font-mono font-bold text-sm">${escHtml(r.c)}</div>
           <div class="text-xs text-slate-500 dark:text-slate-400">${escHtml(r.n)}${r.fx ? ' <span class="text-[10px] px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300">*</span>' : ""}</div>
         </td>
+        <td class="px-2 py-2.5 text-center whitespace-nowrap">${rsCellHtml(r.rs)}</td>
         <td class="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
           <div class="text-sm font-semibold">${r.px ?? "—"}</div>
           <div class="text-[11px] ${twSignClass(r.chg)}">${formatPctSigned(r.chg, 2)}</div>
@@ -572,7 +660,7 @@
         <td class="px-2.5 py-2.5 whitespace-nowrap">${verdictBadgeHtml(r.vd)}</td>
         <td class="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
           <div class="text-xs font-semibold ${twSignClass(r.ry)}">${formatPctSigned(r.ry)}</div>
-          <div class="text-[10px] text-slate-500">加速 ${formatPctSigned(r.acc)}</div>
+          <div class="text-[10px] text-slate-500">3月均 ${formatPctSigned(r.y3)}</div>
         </td>
         <td class="px-2.5 py-2.5 text-right font-mono tabular-nums text-xs whitespace-nowrap">
           <div>${formatNum(r.gm, 1, "%")}</div>
@@ -586,7 +674,8 @@
     return `<table class="w-full text-left table-sticky">
       <thead class="text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
         <tr>
-          <th class="px-3 py-2 font-semibold">個股</th>
+          <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-semibold">個股</th>
+          <th class="px-2 py-2 font-semibold text-center">RS</th>
           <th class="px-2.5 py-2 font-semibold text-right">股價</th>
           <th class="px-2.5 py-2 font-semibold">白話定性</th>
           <th class="px-2.5 py-2 font-semibold text-right">月營收 YoY</th>
@@ -604,10 +693,11 @@
     if (!list.length) return `<div class="p-10 text-center text-sm text-slate-400">查無創 6 個月以上新高個股。</div>`;
     const body = list.map((r) => `
       <tr data-open-code="${escHtml(r.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 cursor-pointer transition">
-        <td class="px-3 py-2.5 whitespace-nowrap">
+        <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 whitespace-nowrap">
           <div class="font-mono font-bold text-sm">${escHtml(r.c)}</div>
           <div class="text-xs text-slate-500">${escHtml(r.n)}</div>
         </td>
+        <td class="px-2 py-2.5 text-center whitespace-nowrap">${rsCellHtml(r.rs)}</td>
         <td class="px-2.5 py-2.5 text-center whitespace-nowrap">
           <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-rose-500/15 text-rose-600 dark:text-rose-300">創 ${r.hi} 月高</span>
         </td>
@@ -623,7 +713,8 @@
     return `<table class="w-full text-left table-sticky">
       <thead class="text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
         <tr>
-          <th class="px-3 py-2 font-semibold">個股</th>
+          <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-semibold">個股</th>
+          <th class="px-2 py-2 font-semibold text-center">RS</th>
           <th class="px-2.5 py-2 font-semibold text-center">創高紀錄</th>
           <th class="px-2.5 py-2 font-semibold text-right">YoY / MoM</th>
           <th class="px-2.5 py-2 font-semibold">公司親口填寫的官方成長備註</th>
@@ -639,13 +730,19 @@
     if (!list.length) return `<div class="p-10 text-center text-sm text-slate-400">近 45 天暫無解析到之注意股單月自結 EPS 公告（每日盤後 22:40 自動累積）。</div>`;
     const body = list.map((s) => `
       <tr data-open-code="${escHtml(s.code)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 cursor-pointer transition">
-        <td class="px-3 py-2.5 font-mono text-xs text-slate-500 whitespace-nowrap">${escHtml(s.date)}</td>
-        <td class="px-2.5 py-2.5 whitespace-nowrap">
+        <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 whitespace-nowrap">
           <div class="font-mono font-bold text-sm">${escHtml(s.code)}</div>
           <div class="text-xs text-slate-500">${escHtml(s.name)}</div>
         </td>
-        <td class="px-2.5 py-2.5 text-xs whitespace-nowrap">${escHtml(s.period)}${s.par_note ? ` <span class="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[10px]">${escHtml(s.par_note)}</span>` : ""}</td>
+        <td class="px-2.5 py-2.5 whitespace-nowrap">
+          <div>${surpriseBadgeHtml(s.surprise_tag) || '<span class="text-[10px] text-slate-400">—</span>'}</div>
+          <div class="text-[10px] text-slate-500 font-mono mt-0.5">${s.last_q_eps !== null && s.last_q_eps !== undefined ? `vs ${escHtml(s.last_q_key || "上季")} EPS ${formatNum(s.last_q_eps, 2)} 元` : "無上季參考"}</div>
+        </td>
         <td class="px-2.5 py-2.5 text-right font-mono font-bold text-sm tabular-nums ${twSignClass(s.eps)} whitespace-nowrap">${formatNum(s.eps, 2)} 元</td>
+        <td class="px-2.5 py-2.5 text-xs whitespace-nowrap">
+          <div>${escHtml(s.period)}${s.par_note ? ` <span class="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[10px]">${escHtml(s.par_note)}</span>` : ""}</div>
+          <div class="font-mono text-[10px] text-slate-500">${escHtml(s.date)}</div>
+        </td>
         <td class="px-2.5 py-2.5 text-right font-mono text-xs tabular-nums ${twSignClass(s.eps_yoy)} whitespace-nowrap">${formatPctSigned(s.eps_yoy, 0)}</td>
         <td class="px-2.5 py-2.5 text-right font-mono text-xs tabular-nums whitespace-nowrap">${s.ni_m !== null && s.ni_m !== undefined ? `${s.ni_m} 百萬` : "—"}</td>
         <td class="px-3 py-2.5 whitespace-nowrap">${riskDotsHtml(s.bm)}</td>
@@ -654,10 +751,10 @@
     return `<table class="w-full text-left table-sticky">
       <thead class="text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
         <tr>
-          <th class="px-3 py-2 font-semibold">公告日</th>
-          <th class="px-2.5 py-2 font-semibold">個股</th>
-          <th class="px-2.5 py-2 font-semibold">自結期間</th>
+          <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-semibold">個股</th>
+          <th class="px-2.5 py-2 font-semibold">驚喜度翻譯</th>
           <th class="px-2.5 py-2 font-semibold text-right">單月 EPS</th>
+          <th class="px-2.5 py-2 font-semibold">自結期間 / 公告日</th>
           <th class="px-2.5 py-2 font-semibold text-right">年增率</th>
           <th class="px-2.5 py-2 font-semibold text-right">單月淨利</th>
           <th class="px-3 py-2 font-semibold">排雷燈</th>
@@ -675,12 +772,11 @@
       const ir = safeHttpUrl(cf.ir);
       return `
       <tr class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 transition">
-        <td class="px-3 py-2.5 font-mono text-xs whitespace-nowrap">${escHtml(cf.d)}<div class="text-[10px] text-slate-500">${escHtml(cf.t)}</div></td>
-        <td data-open-code="${escHtml(cf.c)}" class="px-2.5 py-2.5 cursor-pointer whitespace-nowrap">
+        <td data-open-code="${escHtml(cf.c)}" class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 cursor-pointer whitespace-nowrap">
           <div class="font-mono font-bold text-sm text-sky-600 dark:text-sky-400">${escHtml(cf.c)}</div>
           <div class="text-xs text-slate-500">${escHtml(cf.n)}</div>
         </td>
-        <td class="px-2.5 py-2.5 text-xs max-w-[340px]">${escHtml(cf.topic || "營運概況與展望")}</td>
+        <td class="px-2.5 py-2.5 font-mono text-xs whitespace-nowrap">${escHtml(cf.d)}<div class="text-[10px] text-slate-500">${escHtml(cf.t)}</div></td>
         <td class="px-2.5 py-2.5 whitespace-nowrap text-xs">
           <div class="flex items-center gap-1.5">
             ${pdf ? `<a href="${escHtml(pdf)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 font-semibold hover:bg-rose-500/25">📄 簡報PDF</a>` : '<span class="text-slate-400">待公告</span>'}
@@ -688,16 +784,17 @@
             ${ir ? `<a href="${escHtml(ir)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-slate-500/15 text-slate-600 dark:text-slate-300 hover:bg-slate-500/25">IR</a>` : ""}
           </div>
         </td>
+        <td class="px-2.5 py-2.5 text-xs max-w-[340px]">${escHtml(cf.topic || "營運概況與展望")}</td>
         <td class="px-3 py-2.5 whitespace-nowrap">${verdictBadgeHtml(cf.vd)}</td>
       </tr>`;
     }).join("");
     return `<table class="w-full text-left table-sticky">
       <thead class="text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
         <tr>
-          <th class="px-3 py-2 font-semibold">日期</th>
-          <th class="px-2.5 py-2 font-semibold">個股</th>
-          <th class="px-2.5 py-2 font-semibold">法說會擇要</th>
+          <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-semibold">個股</th>
+          <th class="px-2.5 py-2 font-semibold">日期</th>
           <th class="px-2.5 py-2 font-semibold">官方直達</th>
+          <th class="px-2.5 py-2 font-semibold">法說會擇要</th>
           <th class="px-3 py-2 font-semibold">白話定性</th>
         </tr>
       </thead>
@@ -707,29 +804,29 @@
 
   function buildRisksTableHtml(sells, highPl) {
     const sellHtml = sells.length
-      ? `<table class="w-full text-left text-xs">
+      ? `<table class="w-full text-left text-xs table-sticky">
           <thead class="text-[11px] text-slate-500 border-b border-slate-200 dark:border-slate-800">
-            <tr><th class="px-3 py-2">申報日</th><th class="px-2.5 py-2">個股</th><th class="px-2.5 py-2">身分/姓名</th><th class="px-2.5 py-2">方式</th><th class="px-3 py-2 text-right">張數</th></tr>
+            <tr><th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2">個股</th><th class="px-2.5 py-2">申報日</th><th class="px-2.5 py-2">身分/姓名</th><th class="px-2.5 py-2">方式</th><th class="px-3 py-2 text-right">張數</th></tr>
           </thead>
           <tbody>${sells.map((t) => `
             <tr data-open-code="${escHtml(t.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-rose-500/5 cursor-pointer">
-              <td class="px-3 py-2 font-mono whitespace-nowrap">${escHtml(t.d)}</td>
-              <td class="px-2.5 py-2 font-mono font-bold whitespace-nowrap">${escHtml(t.c)} <span class="font-sans font-normal text-slate-500">${escHtml(t.n)}</span></td>
+              <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-mono font-bold whitespace-nowrap">${escHtml(t.c)} <span class="font-sans font-normal text-slate-500">${escHtml(t.n)}</span></td>
+              <td class="px-2.5 py-2 font-mono whitespace-nowrap">${escHtml(t.d)}</td>
               <td class="px-2.5 py-2 whitespace-nowrap">${escHtml(t.role)} ${escHtml(t.person)}</td>
               <td class="px-2.5 py-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 font-semibold">${escHtml(t.method)}</span></td>
               <td class="px-3 py-2 text-right font-mono font-bold tw-down whitespace-nowrap">${Number(t.lots || 0).toLocaleString()} 張</td>
             </tr>`).join("")}
           </tbody></table>`
-      : `<div class="p-4 text-xs text-slate-400">近 30 天暫無一般交易／鉅額賣股申報（已自動排除信託／贈與）。</div>`;
+      : `<div class="p-4 text-xs text-slate-400">近 30 天暫無一般交易／鉅額賣股申報（已自動排除信託／贈與；若遇休市日當日無新申報屬正常）。</div>`;
 
     const plHtml = highPl.length
-      ? `<table class="w-full text-left text-xs">
+      ? `<table class="w-full text-left text-xs table-sticky">
           <thead class="text-[11px] text-slate-500 border-b border-slate-200 dark:border-slate-800">
-            <tr><th class="px-3 py-2">個股</th><th class="px-2.5 py-2 text-right">董監設質%</th><th class="px-2.5 py-2">白話定性</th><th class="px-3 py-2">其他紅燈</th></tr>
+            <tr><th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2">個股</th><th class="px-2.5 py-2 text-right">董監設質%</th><th class="px-2.5 py-2">白話定性</th><th class="px-3 py-2">其他紅燈</th></tr>
           </thead>
           <tbody>${highPl.map((r) => `
             <tr data-open-code="${escHtml(r.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-amber-500/5 cursor-pointer">
-              <td class="px-3 py-2 font-mono font-bold whitespace-nowrap">${escHtml(r.c)} <span class="font-sans font-normal text-slate-500">${escHtml(r.n)}</span></td>
+              <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-mono font-bold whitespace-nowrap">${escHtml(r.c)} <span class="font-sans font-normal text-slate-500">${escHtml(r.n)}</span></td>
               <td class="px-2.5 py-2 text-right font-mono font-bold ${(r.pl || 0) >= 50 ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"} whitespace-nowrap">${formatNum(r.pl, 1, "%")}</td>
               <td class="px-2.5 py-2 whitespace-nowrap">${verdictBadgeHtml(r.vd)}</td>
               <td class="px-3 py-2 whitespace-nowrap">${riskDotsHtml(r.bm)}</td>
@@ -738,7 +835,11 @@
       : `<div class="p-4 text-xs text-slate-400">無設質 ≥ 35% 個股。</div>`;
 
     return `<div class="p-3 sm:p-4 space-y-5">
-      <div><h3 class="text-xs font-bold text-rose-600 dark:text-rose-400 mb-2">🚨 近 30 天內部人申報「市場賣股」（已排除信託／贈與）</h3><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${sellHtml}</div></div>
+      <div>
+        <h3 class="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1">🚨 近 30 天內部人申報「市場賣股」（已排除信託／贈與）</h3>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">每日 22:40 自動累積近 30 天（若遇休市日當日無新申報屬正常）。</p>
+        <div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${sellHtml}</div>
+      </div>
       <div><h3 class="text-xs font-bold text-amber-600 dark:text-amber-400 mb-2">🏦 董監股票質押比 ≥ 35% 警戒名單（跌深留意斷頭賣壓）</h3><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${plHtml}</div></div>
     </div>`;
   }
@@ -848,11 +949,14 @@
     const modal = document.getElementById("stockModal");
     const hdr = document.getElementById("modalHeaderTitle");
     const body = document.getElementById("modalBody");
+    const scrLink = document.getElementById("modalScreenerLink");
     if (!modal || !hdr || !body) return;
 
     destroyCharts();
-    hdr.innerHTML = `<span class="font-mono font-bold text-base">${escHtml(code)}</span><span class="text-sm text-slate-400">載入中…</span>`;
+    if (scrLink) scrLink.href = `${SCREENER_BASE}?code=${encodeURIComponent(code)}`;
+    hdr.innerHTML = `<span class="font-mono font-bold text-base shrink-0">${escHtml(code)}</span><span class="text-sm text-slate-400 truncate">載入中…</span>`;
     body.innerHTML = `<div class="py-16 text-center text-sm text-slate-400">讀取 ${escHtml(code)} 4 年營收、16 季財報與估值河流…</div>`;
+    body.scrollTop = 0;
     if (!modal.open) modal.showModal();
 
     // 更新 URL 方便分享與重新整理保留狀態
@@ -871,6 +975,7 @@
       state.currentDetail = detail;
       state.currentRiverMode = detail.val?.mode || "PE";
       renderModalContent(detail, rd);
+      body.scrollTop = 0;
     } catch (err) {
       body.innerHTML = `<div class="py-12 text-center text-sm text-rose-500">讀取個股分桶失敗：${escHtml(err?.message || err)}</div>`;
     }
@@ -882,12 +987,18 @@
     const scrLink = document.getElementById("modalScreenerLink");
     if (scrLink) scrLink.href = `${SCREENER_BASE}?code=${encodeURIComponent(d.c)}`;
 
+    // v1.1 標頭精簡為不可折行單列：僅放代號 + 名稱（膠囊移至 #modalBody 最頂端）
     hdr.innerHTML = `
-      <span class="font-mono font-bold text-lg">${escHtml(d.c)}</span>
-      <span class="font-bold text-base sm:text-lg">${escHtml(d.n)}</span>
-      <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${d.m === "TWSE" ? "上市" : "上櫃"} · ${escHtml(d.in)}</span>
-      ${d.fx ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold">⚠️ 彈性面額 ${escHtml(d.par_l)}</span>` : ""}
-      ${d.spl ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">已還原分割/配股</span>` : ""}
+      <span class="font-mono font-bold text-base sm:text-lg shrink-0">${escHtml(d.c)}</span>
+      <span class="font-bold text-base sm:text-lg truncate">${escHtml(d.n)}</span>
+    `;
+
+    const metaPillsHtml = `
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${d.m === "TWSE" ? "上市" : "上櫃"} · ${escHtml(d.in)}</span>
+        ${d.fx ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold">⚠️ 彈性面額 ${escHtml(d.par_l)}</span>` : ""}
+        ${d.spl ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">已還原分割/配股</span>` : ""}
+      </div>
     `;
 
     const vdMeta = Object.values(VERDICT_META).find((m) => m.key === d.vd) || VERDICT_META[3];
@@ -912,13 +1023,15 @@
     }).join("");
 
     const selfEpsHtml = (d.se || []).length
-      ? `<div class="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3.5 space-y-1.5">
+      ? `<div class="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3.5 space-y-2">
           <div class="text-xs font-bold text-sky-700 dark:text-sky-300">⚡ 最新注意股單月自結 EPS 速報（比季報快 1–2 個月！）</div>
-          ${d.se.map((s) => `<div class="text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+          ${d.se.map((s) => `<div class="text-xs flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span class="font-mono text-slate-500">${escHtml(s.date)}</span>
             <strong>${escHtml(s.period)}</strong>
             <span class="font-mono font-bold ${twSignClass(s.eps)}">EPS ${formatNum(s.eps, 2)} 元</span>
             <span class="font-mono ${twSignClass(s.eps_yoy)}">YoY ${formatPctSigned(s.eps_yoy, 0)}</span>
+            ${surpriseBadgeHtml(s.surprise_tag)}
+            ${s.last_q_eps !== null && s.last_q_eps !== undefined ? `<span class="text-[11px] font-mono text-slate-600 dark:text-slate-300">vs 上季(${escHtml(s.last_q_key || "")}) EPS ${formatNum(s.last_q_eps, 2)} 元</span>` : ""}
             ${s.par_note ? `<span class="px-1 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px]">${escHtml(s.par_note)}</span>` : ""}
           </div>`).join("")}
         </div>`
@@ -962,6 +1075,7 @@
     const compWeb = safeHttpUrl(d.web);
 
     body.innerHTML = `
+      ${metaPillsHtml}
       <!-- 第一屏：5 秒看懂定性 ＋ 估值溫度計 ＋ 4 盞排雷燈 -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div class="lg:col-span-7 rounded-2xl border p-4 ${vdMeta.cls} space-y-2.5">
@@ -1033,12 +1147,18 @@
       <!-- 第三屏：三大互動圖表 & 同業橫向 PK -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5">
-          <div class="text-xs font-bold mb-2">📊 48 個月營收（億）與 YoY% 成長折線</div>
+          <div class="flex flex-wrap items-center justify-between gap-1 mb-2">
+            <span class="text-xs font-bold">📊 48 個月營收（億）與 YoY% 成長折線</span>
+            <span id="revClampNote" class="hidden text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300"></span>
+          </div>
           <div class="relative h-64 w-full"><canvas id="revChart"></canvas></div>
         </div>
         <div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5">
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-bold">📈 16 季單季還原三率與獲利現金流</span>
+          <div class="flex flex-wrap items-center justify-between gap-1 mb-2">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold">📈 16 季單季還原三率與獲利現金流</span>
+              <span id="finClampNote" class="hidden text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300"></span>
+            </div>
             <div class="flex gap-1 text-[10px]">
               <button type="button" data-fin-mode="eps" class="fin-mode-btn px-2 py-0.5 rounded ${state.finChartMode === "eps" ? "bg-sky-600 text-white" : "bg-slate-200 dark:bg-slate-800"}">EPS</button>
               <button type="button" data-fin-mode="ocf" class="fin-mode-btn px-2 py-0.5 rounded ${state.finChartMode === "ocf" ? "bg-sky-600 text-white" : "bg-slate-200 dark:bg-slate-800"}">OCF(億)</button>
@@ -1055,7 +1175,7 @@
             ${["PE", "PB", "PSR"].map((m) => `<button type="button" data-river-mode="${m}" class="river-mode-btn px-2.5 py-0.5 rounded-lg font-semibold ${state.currentRiverMode === m ? "bg-sky-600 text-white" : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"}">${m}</button>`).join("")}
           </div>
         </div>
-        <div class="relative h-64 w-full"><canvas id="riverChart"></canvas></div>
+        <div class="relative h-64 w-full"><canvas id="riverChart"></canvas><div id="riverEmptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-slate-50/95 dark:bg-slate-900/90 border border-dashed border-slate-300 dark:border-slate-700 p-4 text-center text-xs text-slate-600 dark:text-slate-300"></div></div>
       </div>
 
       <div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
@@ -1123,19 +1243,42 @@
     const pts = d.rev || [];
     const labels = pts.map((r) => String(r[0]).replace(/^(\d{2})(\d{2})$/, "$1/$2"));
     const revYi = pts.map((r) => r[1] !== null && r[1] !== undefined ? +(r[1] / 100000).toFixed(2) : null);
-    const yoy = pts.map((r) => r[2]);
+    const yoyClamp = clampSeriesForPlot(pts.map((r) => r[2]), -100, 300);
+    const clampEl = document.getElementById("revClampNote");
+    if (clampEl) {
+      if (yoyClamp.clampedCount > 0) {
+        clampEl.textContent = "YoY 線封頂 ±300%（滑過看原值）";
+        clampEl.classList.remove("hidden");
+      } else {
+        clampEl.classList.add("hidden");
+      }
+    }
     state.charts.rev = new root.Chart(canvas, {
       type: "bar",
       data: {
         labels,
         datasets: [
           { label: "月營收(億)", data: revYi, backgroundColor: "rgba(14,165,233,0.45)", borderColor: "#0ea5e9", borderWidth: 1, yAxisID: "y" },
-          { label: "YoY(%)", type: "line", data: yoy, borderColor: "#f43f5e", backgroundColor: "#f43f5e", borderWidth: 2, pointRadius: 1.5, tension: 0.25, yAxisID: "y1" },
+          { label: "YoY(%)", type: "line", data: yoyClamp.plotted, borderColor: "#f43f5e", backgroundColor: "#f43f5e", borderWidth: 2, pointRadius: 1.5, tension: 0.25, yAxisID: "y1" },
         ],
       },
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        plugins: { legend: { labels: { color: cc.text, boxWidth: 12, font: { size: 11 } } } },
+        plugins: {
+          legend: { labels: { color: cc.text, boxWidth: 12, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                if (ctx.datasetIndex === 1) {
+                  const rv = yoyClamp.raw[ctx.dataIndex];
+                  return `YoY(%): ${rv !== null && rv !== undefined ? `${rv > 0 ? "+" : ""}${rv.toFixed(1)}%` : "—"}`;
+                }
+                const v = ctx.parsed.y;
+                return `月營收(億): ${v !== null && v !== undefined ? `${v} 億` : "—"}`;
+              },
+            },
+          },
+        },
         scales: {
           x: { ticks: { color: cc.text, maxTicksLimit: 10, font: { size: 10 } }, grid: { display: false } },
           y: { ticks: { color: cc.text, font: { size: 10 } }, grid: { color: cc.grid } },
@@ -1154,20 +1297,49 @@
     const labels = qs.map((x) => x[0]);
     const isOcf = state.finChartMode === "ocf";
     const barData = qs.map((x) => isOcf ? (x[6] !== null && x[6] !== undefined ? +(x[6] / 100000).toFixed(2) : null) : x[5]);
+    const gmClamp = clampSeriesForPlot(qs.map((x) => x[2]), -100, 100);
+    const omClamp = clampSeriesForPlot(qs.map((x) => x[3]), -100, 100);
+    const nmClamp = clampSeriesForPlot(qs.map((x) => x[4]), -100, 100);
+    const rawMaps = [null, gmClamp.raw, omClamp.raw, nmClamp.raw];
+    const anyClamped = (gmClamp.clampedCount + omClamp.clampedCount + nmClamp.clampedCount) > 0;
+    const clampEl = document.getElementById("finClampNote");
+    if (clampEl) {
+      if (anyClamped) {
+        clampEl.textContent = "三率封頂 ±100%（滑過看原值）";
+        clampEl.classList.remove("hidden");
+      } else {
+        clampEl.classList.add("hidden");
+      }
+    }
     state.charts.fin = new root.Chart(canvas, {
       type: "bar",
       data: {
         labels,
         datasets: [
           { label: isOcf ? "單季OCF(億)" : "單季EPS(元)", data: barData, backgroundColor: barData.map((v) => (v ?? 0) >= 0 ? "rgba(244,63,94,0.45)" : "rgba(16,185,129,0.45)"), yAxisID: "y" },
-          { label: "毛利率%", type: "line", data: qs.map((x) => x[2]), borderColor: "#f59e0b", borderWidth: 2, pointRadius: 2, tension: 0.2, yAxisID: "y1" },
-          { label: "營益率%", type: "line", data: qs.map((x) => x[3]), borderColor: "#0ea5e9", borderWidth: 2, pointRadius: 2, tension: 0.2, yAxisID: "y1" },
-          { label: "淨利率%", type: "line", data: qs.map((x) => x[4]), borderColor: "#a855f7", borderWidth: 1.5, pointRadius: 1.5, tension: 0.2, yAxisID: "y1" },
+          { label: "毛利率%", type: "line", data: gmClamp.plotted, borderColor: "#f59e0b", borderWidth: 2, pointRadius: 2, tension: 0.2, yAxisID: "y1" },
+          { label: "營益率%", type: "line", data: omClamp.plotted, borderColor: "#0ea5e9", borderWidth: 2, pointRadius: 2, tension: 0.2, yAxisID: "y1" },
+          { label: "淨利率%", type: "line", data: nmClamp.plotted, borderColor: "#a855f7", borderWidth: 1.5, pointRadius: 1.5, tension: 0.2, yAxisID: "y1" },
         ],
       },
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        plugins: { legend: { labels: { color: cc.text, boxWidth: 10, font: { size: 10 } } } },
+        plugins: {
+          legend: { labels: { color: cc.text, boxWidth: 10, font: { size: 10 } } },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                const rawArr = rawMaps[ctx.datasetIndex];
+                if (rawArr) {
+                  const rv = rawArr[ctx.dataIndex];
+                  return `${ctx.dataset.label}: ${rv !== null && rv !== undefined ? `${rv.toFixed(1)}%` : "—"}`;
+                }
+                const v = ctx.parsed.y;
+                return `${ctx.dataset.label}: ${v !== null && v !== undefined ? v : "—"}`;
+              },
+            },
+          },
+        },
         scales: {
           x: { ticks: { color: cc.text, font: { size: 10 } }, grid: { display: false } },
           y: { ticks: { color: cc.text, font: { size: 10 } }, grid: { color: cc.grid } },
@@ -1179,8 +1351,12 @@
 
   function renderRiverChart(d, rd) {
     const canvas = document.getElementById("riverChart");
+    const emptyEl = document.getElementById("riverEmptyState");
     if (!canvas) return;
-    if (state.charts.river) state.charts.river.destroy();
+    if (state.charts.river) {
+      state.charts.river.destroy();
+      state.charts.river = null;
+    }
     const cc = chartColors();
     const mode = state.currentRiverMode || d.val?.mode || "PE";
     const modeIdx = mode === "PE" ? 1 : mode === "PB" ? 2 : 3;
@@ -1209,9 +1385,37 @@
         }
       }
     }
+    if (!vals.length) {
+      canvas.classList.add("hidden");
+      if (emptyEl) {
+        const msg = mode === "PE"
+          ? "本股近 4 季虧損或無有效本益比資料，建議切換 PB 或 PSR 檢視。"
+          : `本股目前無有效歷史 ${mode} 資料，建議切換其他估值尺規檢視。`;
+        emptyEl.innerHTML = `<div class="text-base mb-1">ℹ️</div><div class="font-semibold">${escHtml(msg)}</div>`;
+        emptyEl.classList.remove("hidden");
+      }
+      return;
+    }
+    canvas.classList.remove("hidden");
+    emptyEl?.classList.add("hidden");
+
+    const lastIdx = vals.length - 1;
     const band = d.val?.b?.[mode];
     const datasets = [
-      { label: `${mode} 倍數`, data: vals, borderColor: "#0ea5e9", backgroundColor: "rgba(14,165,233,0.12)", fill: true, borderWidth: 2, pointRadius: 0, tension: 0.15 },
+      {
+        label: `${mode} 倍數（最新亮點）`,
+        data: vals,
+        borderColor: "#0ea5e9",
+        backgroundColor: "rgba(14,165,233,0.12)",
+        fill: true,
+        borderWidth: 2,
+        pointRadius: vals.map((_, i) => (i === lastIdx ? 5 : 0)),
+        pointHoverRadius: 5,
+        pointBackgroundColor: vals.map((_, i) => (i === lastIdx ? "#f43f5e" : "#0ea5e9")),
+        pointBorderColor: vals.map((_, i) => (i === lastIdx ? "#ffffff" : "#0ea5e9")),
+        pointBorderWidth: vals.map((_, i) => (i === lastIdx ? 2 : 0)),
+        tension: 0.15,
+      },
     ];
     if (band && labels.length) {
       datasets.push(
@@ -1247,7 +1451,7 @@
         renderActiveTab();
       });
     });
-    ["filterIndustry", "filterMarket", "filterExcludeRed"].forEach((id) => {
+    ["filterIndustry", "filterMarket", "sortSelect", "filterExcludeConstruction", "filterStrongRs", "filterExcludeRed"].forEach((id) => {
       document.getElementById(id)?.addEventListener("change", renderActiveTab);
     });
     document.getElementById("tableFilterInput")?.addEventListener("input", renderActiveTab);

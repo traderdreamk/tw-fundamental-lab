@@ -1,4 +1,4 @@
-"""量化基本面翻譯引擎與靜態分層資料產生器（tw-fundamental-lab v1.0）。
+"""量化基本面翻譯引擎與靜態分層資料產生器（tw-fundamental-lab v1.1）。
 
 功能：
 1. 單季財報金額相減拆解 + 自動偵測跨分割/面額變更/巨量配股（絕不產生假虧損 EPS）。
@@ -787,6 +787,33 @@ def compute_revenue_metrics(rev_by_ym: dict[str, list[Any]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# 注意股單月自結 EPS 驚喜度分類（v1.1）
+# ---------------------------------------------------------------------------
+
+def classify_self_eps_surprise(
+    self_eps: float | None,
+    last_q_eps: float | None,
+) -> tuple[str, float | None]:
+    """比對單月自結 EPS 與上季單季還原 EPS，產出 3 秒白話驚喜標籤。"""
+    if self_eps is None:
+        return ("", None)
+    est_q = round(self_eps * 3.0, 2)
+    if self_eps <= 0:
+        if last_q_eps is not None and last_q_eps > 0:
+            return ("🚨 由盈轉虧小心見光死", est_q)
+        return ("⚠️ 單月自結虧損", est_q)
+    if last_q_eps is not None and last_q_eps > 0 and self_eps >= last_q_eps * 0.7:
+        return ("🚀 單月爆表（1月抵上季！）", est_q)
+    if last_q_eps is not None and last_q_eps > 0 and self_eps * 3.0 >= last_q_eps * 1.25:
+        return ("🔥 優於上季節奏", est_q)
+    if last_q_eps is not None and last_q_eps <= 0 and self_eps > 0:
+        return ("🌱 單月自結轉盈", est_q)
+    if last_q_eps is not None and last_q_eps > 0 and self_eps * 3.0 < last_q_eps * 0.55:
+        return ("📉 低於上季節奏", est_q)
+    return ("⚖️ 符合上季水準", est_q)
+
+
+# ---------------------------------------------------------------------------
 # 四盞白話排雷燈
 # ---------------------------------------------------------------------------
 
@@ -810,12 +837,14 @@ def evaluate_risk_lights(
       bit 4 (16): 財務壓力紅燈（高負債低流動比 or 淨值破面額）
     """
     is_fin = ind_code in FINANCIAL_INDUSTRY_CODES
+    is_construction = ind_code == "14"
     is_holding = is_fin or name.endswith("投控") or name.endswith("金控") or name.endswith("金")
 
     # 燈 1：真金白銀現金流 / 虧損現金跑道
     ttm_ocf = latest_q.get("ttm_ocf")
     ttm_ni = latest_q.get("ttm_ni")
     cash_end = latest_q.get("cash_end")
+    curr_r_early = latest_q.get("curr_r")
     ocf_ratio: float | None = None
     cash_runway_q: float | None = None
     if is_fin:
@@ -872,6 +901,23 @@ def evaluate_risk_lights(
         cash_light = {"s": "green" if (ttm_ocf or 0) > 0 else "yellow", "label": "待觀察", "val": None, "desc": "近 4 季現金流量資料尚待累積或為帳虧現金回流狀態。"}
         if ttm_ocf is not None and ttm_ocf > 0 and (ttm_ni or 0) <= 0:
             cash_light = {"s": "green", "label": "帳虧但現金回流", "val": None, "desc": "帳面雖虧損，但近 4 季本業營業現金流仍為正值，財務較有緩衝。"}
+
+    # 建材營造業（14）蓋案期間購地墊款屬產業常態：僅於虧損且流動比<120%或現金跑道<2季時亮紅燈
+    if is_construction and cash_light["s"] == "red":
+        severe_con_risk = (
+            (ttm_ni is not None and ttm_ni <= 0)
+            and (
+                (curr_r_early is not None and curr_r_early < 120.0)
+                or (cash_runway_q is not None and cash_runway_q < 2.0)
+            )
+        )
+        if not severe_con_risk:
+            cash_light = {
+                "s": "yellow",
+                "label": "營建交屋週期波動",
+                "val": ocf_ratio if ocf_ratio is not None else cash_runway_q,
+                "desc": "營建交屋週期現金波動（蓋案期墊款購地與施工屬產業常態，需搭配流動比率與交屋進度判讀）。",
+            }
 
     # 燈 2：本業純度（防賣地/處分/匯兌灌水）
     ttm_op = latest_q.get("ttm_op")
@@ -1001,15 +1047,24 @@ def classify_verdict(
     latest_q: dict[str, Any],
     river: dict[str, Any],
     recent_self_eps: list[dict[str, Any]],
+    ind_code: str = "20",
+    name: str = "",
+    risks: dict[str, Any] | None = None,
 ) -> tuple[str, list[str]]:
-    """依據月營收加速度、單季三率/獲利與自結 EPS 給出白話定性與 3 句理由。"""
+    """依據月營收加速度、單季三率/獲利、排雷紅燈與自結 EPS 給出白話定性與 3 句理由（v1.1 嚴格校準）。"""
     yoy_3m = rev_m.get("yoy_3m")
-    yoy_12m = rev_m.get("yoy_12m")
     lat_yoy = rev_m.get("yoy")
+    cum_yoy = rev_m.get("cum_yoy")
+    lat_rev_k = rev_m.get("rev_k")
     accel = rev_m.get("accel")
     hi_m = int(rev_m.get("hi_months") or 0)
     ttm_nip = latest_q.get("ttm_ni_p")
+    ttm_op = latest_q.get("ttm_op")
+    lat_q_nip = latest_q.get("ni_p") if latest_q.get("ni_p") is not None else (sq_list[-1].get("ni_p") if sq_list else None)
     pctile = river.get("pctile")
+
+    is_construction = ind_code == "14"
+    is_holding = (ind_code in FINANCIAL_INDUSTRY_CODES) or name.endswith(("投控", "金控", "金"))
 
     # 近 2 季單季毛利/營益率是否季增或連 2 季下滑
     margin_up = False
@@ -1026,13 +1081,18 @@ def classify_verdict(
         om_d = a.get("om") is not None and b.get("om") is not None and c.get("om") is not None and c["om"] < b["om"] < a["om"]
         margin_down_2 = bool(gm_d or om_d)
 
-    # 虧轉盈 / 連 2 季虧損大幅收斂
+    # 虧轉盈 / 連 2 季虧損大幅收斂 / 單季虧損收斂
     recent4 = sq_list[-4:]
     had_loss_4q = any((x.get("ni_p") is not None and x["ni_p"] < 0) for x in recent4)
     turned_profit = bool(
         had_loss_4q and sq_list and sq_list[-1].get("ni_p") is not None and sq_list[-1]["ni_p"] > 0
     )
     narrow_loss = False
+    loss_narrowed_1q = False
+    if len(sq_list) >= 2:
+        p_ni, c_ni = sq_list[-2].get("ni_p"), sq_list[-1].get("ni_p")
+        if p_ni is not None and c_ni is not None and p_ni < 0 and c_ni < 0 and abs(c_ni) < abs(p_ni):
+            loss_narrowed_1q = True
     if len(sq_list) >= 3:
         n0, n1, n2 = sq_list[-3].get("ni_p"), sq_list[-2].get("ni_p"), sq_list[-1].get("ni_p")
         if n0 is not None and n1 is not None and n2 is not None and n0 < 0 and n1 < 0 and n2 < 0:
@@ -1046,33 +1106,81 @@ def classify_verdict(
         or (len(rev_m["series_48m"]) >= 2 and (rev_m["series_48m"][-1][2] or -999) > 0 and (rev_m["series_48m"][-2][2] or -999) > 0)
     )
 
+    # 計算排雷紅燈數與業外灌水紅燈
+    red_cnt = 0
+    pur_red = False
+    if risks:
+        for k in ("cash", "purity", "gov", "pressure"):
+            if (risks.get(k) or {}).get("s") == "red":
+                red_cnt += 1
+        if (risks.get("gov") or {}).get("insider_sell") and (risks.get("gov") or {}).get("s") != "red":
+            red_cnt += 1
+        pur_red = bool((risks.get("bitmask", 0) & 2) or (risks.get("purity") or {}).get("s") == "red")
+
     reasons: list[str] = []
-    # 1. 🔥 真業績助攻
-    is_strong_rev = (yoy_3m is not None and yoy_3m >= 20.0) or hi_m >= 12
-    is_accel_or_margin = (accel is not None and accel > 0) or (margin_up and ttm_nip is not None and ttm_nip > 0)
-    if is_strong_rev and is_accel_or_margin:
+    # 1. 🔥 真業績助攻（v1.1 嚴格硬門檻：獲利底線＋實質營收規模與成長＋動能/毛利＋無重大紅燈）
+    profit_ok = (
+        (ttm_nip is not None and ttm_nip > 0)
+        and (lat_q_nip is not None and lat_q_nip > 0)
+        and (is_holding or (ttm_op is not None and ttm_op > 0))
+    )
+    rev_size_ok = lat_rev_k is not None and lat_rev_k >= 50_000
+    if is_construction:
+        rev_grow_ok = (
+            (cum_yoy is not None and cum_yoy >= 25.0)
+            and (yoy_3m is not None and yoy_3m >= 20.0)
+            and (ttm_nip is not None and ttm_nip > 0)
+        )
+    else:
+        rev_grow_ok = (
+            (yoy_3m is not None and yoy_3m >= 20.0 and lat_yoy is not None and lat_yoy >= 10.0 and cum_yoy is not None and cum_yoy > 0.0)
+            or (hi_m >= 12 and lat_yoy is not None and lat_yoy >= 15.0 and cum_yoy is not None and cum_yoy > 0.0)
+        )
+    mom_or_margin_ok = ((accel is not None and accel > 0) or hi_m >= 12) or margin_up
+
+    if profit_ok and rev_size_ok and rev_grow_ok and mom_or_margin_ok:
+        if red_cnt >= 2 or pur_red:
+            if pur_red:
+                reasons.append("雖營收高成長但亮「疑似業外灌水」紅燈，降階留意風險")
+            else:
+                reasons.append("雖營收高成長但觸發多項財報/質押紅燈，降階留意風險")
+            if yoy_3m is not None:
+                reasons.append(f"近 3 月平均營收年增 {yoy_3m:+.1f}%，但建議先釐清紅燈原因再決定部位")
+            if latest_q.get("ttm_eps") is not None:
+                reasons.append(f"近 4 季還原 EPS 合計 {latest_q['ttm_eps']:.2f} 元")
+            return "steady", reasons[:3]
         if yoy_3m is not None:
             reasons.append(f"近 3 月平均營收年增 {yoy_3m:+.1f}%（最新月 {lat_yoy:+.1f}%）" if lat_yoy is not None else f"近 3 月均營收年增 {yoy_3m:+.1f}%")
         if hi_m >= 12:
-            reasons.append(f"最新單月營收創近 {hi_m} 個月新高，基本面動能強勁")
+            reasons.append(f"最新單月營收創近 {hi_m} 個月新高，且累計營收維持正成長")
         elif accel is not None and accel > 0:
             reasons.append(f"營收成長明顯加速（近 3 月比近 12 月高出 {accel:+.1f}%）")
-        if margin_up and sq_list[-1].get("gm") is not None:
-            reasons.append(f"最新單季毛利率 {sq_list[-1]['gm']:.1f}% 較前季擴張，獲利含金量提升")
-        elif ttm_nip is not None and ttm_nip > 0:
-            reasons.append(f"近 4 季累計獲利為正，非單靠題材推升股價")
+        if margin_up and sq_list and sq_list[-1].get("gm") is not None:
+            reasons.append(f"最新單季毛利率 {sq_list[-1]['gm']:.1f}% 較前季擴張，且本業與近 4 季皆獲利")
+        elif is_holding:
+            reasons.append("近 4 季與最新單季皆維持獲利，業績底氣紮實")
+        else:
+            reasons.append("近 4 季本業營業利益與最新單季皆賺錢，非空氣局題材")
         return "strong_growth", reasons[:3]
 
-    # 2. 🌱 轉機翻揚
-    if ((turned_profit or narrow_loss) and rev_improving) or self_turnaround:
+    # 2. 🌱 轉機翻揚（含虧損股營收暴衝 >=30% 且虧損收斂或自結轉盈）
+    is_losing_now = (ttm_nip is not None and ttm_nip <= 0) or (lat_q_nip is not None and lat_q_nip <= 0)
+    surge_loss_turnaround = bool(
+        is_losing_now
+        and yoy_3m is not None and yoy_3m >= 30.0
+        and (turned_profit or loss_narrowed_1q or self_eps_pos)
+    )
+    if ((turned_profit or narrow_loss) and rev_improving) or self_turnaround or surge_loss_turnaround:
         if turned_profit:
             reasons.append(f"過去 4 季曾虧損，最新單季已順利由虧轉盈（EPS {sq_list[-1].get('eps')} 元）")
         elif narrow_loss:
             reasons.append("連續 2 季虧損幅度收斂超過 30%，最壞時期可能已過")
+        elif surge_loss_turnaround and yoy_3m is not None:
+            reasons.append(f"雖近 4 季仍虧損，但近 3 月營收暴衝 {yoy_3m:+.1f}% 且虧損收斂，屬轉機觀察股")
         if self_turnaround:
             s0 = recent_self_eps[0]
             reasons.append(f"注意股速報顯示 {s0['period']} 單月自結 EPS 已轉正為 {s0['eps']} 元")
-        if lat_yoy is not None:
+        if lat_yoy is not None and len(reasons) < 3:
             reasons.append(f"最新月營收年增 {lat_yoy:+.1f}%，轉機題材開始反映在數字上")
         reasons.append("剛轉盈時本益比易失真，建議搭配 PSR 營收倍率與動能操作")
         return "turnaround", reasons[:3]
@@ -1101,6 +1209,8 @@ def classify_verdict(
     if yoy_3m is not None:
         if yoy_3m < -10.0:
             reasons.append(f"近 3 月平均營收年減 {yoy_3m:.1f}%（若為金融／景氣股留意基期與投資收益波動）")
+        elif is_losing_now and yoy_3m >= 20.0:
+            reasons.append(f"近 3 月營收年增 {yoy_3m:+.1f}%，但目前尚未穩定獲利（不列入真業績助攻）")
         elif yoy_3m >= 20.0:
             reasons.append(f"近 3 月平均營收年增 {yoy_3m:+.1f}%，成長趨勢維持正值")
         else:
@@ -1287,8 +1397,48 @@ def build_all(
             sell_lots_14d.get(code, 0.0),
             par_val=par_val,
         )
-        seps_list = seps_by_code.get(code) or []
-        verdict, reasons = classify_verdict(rev_m, sq_list, latest_q, river, seps_list)
+        seps_raw_list = seps_by_code.get(code) or []
+        last_q_eps_val = sq_list[-1].get("eps") if sq_list else None
+        last_q_key_val = sq_list[-1].get("q", "") if sq_list else ""
+        seps_list: list[dict[str, Any]] = []
+        for s_item in seps_raw_list:
+            s_tag, _est_q = classify_self_eps_surprise(s_item.get("eps"), last_q_eps_val)
+            seps_list.append({
+                **s_item,
+                "last_q_eps": sanitize_finite(last_q_eps_val, 2),
+                "last_q_key": last_q_key_val,
+                "surprise_tag": s_tag,
+            })
+
+        verdict, reasons = classify_verdict(
+            rev_m,
+            sq_list,
+            latest_q,
+            river,
+            seps_list,
+            ind_code=ind_code,
+            name=name,
+            risks=risks,
+        )
+
+        # 精準化 UI 分割/大配股還原徽章（v1.1）：僅於彈性面額、近 16 季單季股本跳變 >20%、
+        # 或近 4 年視窗內 split_factors 偵測到單次跳空分割/大配股/減資事件時顯示
+        major_split_badge = bool(is_flex_par)
+        if not major_split_badge and week_dates:
+            w_start = week_dates[0]
+            for ev_d, fac in (split_factors.get(code) or []):
+                if ev_d >= w_start and (fac >= 1.20 or fac <= 0.80):
+                    major_split_badge = True
+                    break
+        if not major_split_badge and code_bs:
+            prev_cap: float | None = None
+            for qk in sorted(code_bs.keys())[-16:]:
+                cap_v = code_bs[qk][6]
+                if cap_v is not None and cap_v > 0:
+                    if prev_cap is not None and (cap_v / prev_cap > 1.20 or cap_v / prev_cap < 0.80):
+                        major_split_badge = True
+                        break
+                    prev_cap = float(cap_v)
 
         # 三率方向（最新 1 季 vs 前 1 季：1=三率三升, -1=三率三降, 0=分歧或無）
         rates_dir = 0
@@ -1311,6 +1461,7 @@ def build_all(
             "par_val": par_val,
             "par_label": par_label,
             "is_flex_par": is_flex_par,
+            "major_split_badge": major_split_badge,
             "eff_shares": eff_shares_now,
             "web_url": meta.get("web_url") or "",
             "biz": biz_txt,
@@ -1528,8 +1679,17 @@ def build_all(
     for s in self_eps_all[:100]:
         c = s["code"]
         rc = records.get(c)
+        last_q_eps_v = None
+        last_q_key_v = ""
+        if rc and rc["decum"]["quarters"]:
+            last_q_eps_v = rc["decum"]["quarters"][-1].get("eps")
+            last_q_key_v = rc["decum"]["quarters"][-1].get("q", "")
+        s_tag, _est_q = classify_self_eps_surprise(s.get("eps"), last_q_eps_v)
         seps_feed.append({
             **s,
+            "last_q_eps": sanitize_finite(last_q_eps_v, 2),
+            "last_q_key": last_q_key_v,
+            "surprise_tag": s_tag,
             "vd": rc["verdict_i"] if rc else 3,
             "bm": rc["risks"]["bitmask"] if rc else 0,
             "ind": rc["ind_code"] if rc else "20",
@@ -1626,7 +1786,7 @@ def build_all(
                 "vd": r["verdict"],
                 "vd_l": VERDICT_LABEL[r["verdict"]],
                 "rsn": r["reasons"],
-                "spl": 1 if r["decum"]["split_detected"] else 0,
+                "spl": 1 if r["major_split_badge"] else 0,
                 "rev": rev_compact,
                 "rn": rn_compact,
                 "rm": {

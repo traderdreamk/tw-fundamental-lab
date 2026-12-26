@@ -566,6 +566,100 @@ def _fetch_mops_t05st02_backfill(client: HttpClient, days: int) -> list[dict[str
     return collected
 
 
+def parse_t56sb12_html(html_text: str, market: str) -> list[dict[str, Any]]:
+    """解析 MOPS ajax_t56sb12 每日上市/上櫃事前申報轉讓日報表（SY/OY）。
+
+    註：ajax_t56sb12 首欄「異動情形」可能為 <th> 而非 <td>，故逐列同時擷取 <th>/<td> 並依日期欄位置對齊。
+    """
+    out: list[dict[str, Any]] = []
+    for tr_html in re.findall(r"<tr[^>]*>(.*?)</tr>", html_text, re.S | re.I):
+        raw_cells = re.findall(r"<(?:td|th)[^>]*>(.*?)</(?:td|th)>", tr_html, re.S | re.I)
+        if len(raw_cells) < 16:
+            continue
+        r = [
+            re.sub(r"\s+", " ", __import__("html").unescape(re.sub(r"<[^>]+>", "", c))).replace("\xa0", " ").strip()
+            for c in raw_cells
+        ]
+        # 對齊日期欄位置：若首欄即民國日期代表無 <th> 異動欄，否則 offset=1
+        if roc_to_ad_date(r[0]):
+            status_txt = ""
+            off = 0
+        elif len(r) >= 17 and roc_to_ad_date(r[1]):
+            status_txt = r[0]
+            off = 1
+        else:
+            continue
+        if "取消" in status_txt or "撤銷" in status_txt:
+            continue
+        code = r[off + 1].strip()
+        if not is_common_stock_code(code):
+            continue
+        date_ad = roc_to_ad_date(r[off])
+        if not date_ad:
+            continue
+        name = r[off + 2].strip()
+        role = r[off + 3].strip()
+        person = r[off + 4].strip()
+        method = r[off + 5].strip()
+        sh_alt = to_int_opt(r[off + 6]) or 0
+        sh_own = to_int_opt(r[off + 11]) or 0
+        sh_trust = to_int_opt(r[off + 12]) or 0
+        shares = (sh_own + sh_trust) if (sh_own + sh_trust) > 0 else sh_alt
+        period = re.sub(r"\s+", "", r[off + 15].strip())
+        out.append(
+            {
+                "date": date_ad,
+                "code": code,
+                "name": name,
+                "market": market,
+                "role": role,
+                "person": person,
+                "method": method,
+                "shares": shares,
+                "lots": round(shares / 1000.0, 1),
+                "period": period,
+                "is_sell": classify_transfer_is_sell(method),
+            }
+        )
+    return out
+
+
+def _fetch_mops_t56sb12_backfill(client: HttpClient, days: int) -> list[dict[str, Any]]:
+    """回補最近 N 日之 MOPS 事前申報轉讓日報表（跳過週末，上市 SY ＋ 上櫃 OY）。"""
+    collected: list[dict[str, Any]] = []
+    dt_now = now_tw()
+    for offset in range(days):
+        d = dt_now - timedelta(days=offset)
+        if d.weekday() >= 5:
+            continue
+        roc_y = d.year - 1911
+        day_total = 0
+        day_sells = 0
+        for rep, mkt_label in (("SY", "TWSE"), ("OY", "TPEx")):
+            try:
+                html = client.post_text(
+                    f"{MOPS_BASE}/ajax_t56sb12",
+                    {
+                        "run": "",
+                        "step": "2",
+                        "year": str(roc_y),
+                        "month": f"{d.month:02d}",
+                        "day": f"{d.day:02d}",
+                        "report": rep,
+                        "firstin": "true",
+                    },
+                    referer=f"{MOPS_BASE}/t56sb12_q1" if rep == "SY" else f"{MOPS_BASE}/t56sb12_q2",
+                )
+                rows = parse_t56sb12_html(html, mkt_label)
+                collected.extend(rows)
+                day_total += len(rows)
+                day_sells += sum(1 for x in rows if x.get("is_sell"))
+            except Exception as exc:
+                print(f"  [t56sb12 backfill] {d:%Y-%m-%d} {rep} ERR: {exc}")
+        print(f"  [t56sb12 backfill] {d:%Y-%m-%d}: total={day_total}, market_sell={day_sells}")
+    return collected
+
+
 def fetch_daily_valuation(client: HttpClient) -> dict[str, Any]:
     """抓取 TWSE BWIBBU_d 與 TPEx peQryDate 最新交易日官方 PE/PB（自動回溯最多 5 日避開假日）。"""
     twse_date = ""
@@ -677,6 +771,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="抓取公司基本資料、董監設質、內部人轉讓、法說會與自結 EPS")
     ap.add_argument("--mode", choices=("daily", "weekly", "all"), default="all")
     ap.add_argument("--backfill-mops-days", type=int, default=0, help="回補最近 N 天 MOPS 注意股重訊原文")
+    ap.add_argument("--backfill-transfers-days", type=int, default=0, help="回補最近 N 天 MOPS 內部人事前申報轉讓日報表")
     ap.add_argument("--data-dir", default="data/raw")
     args = ap.parse_args()
 
@@ -785,10 +880,18 @@ def main() -> int:
         tr_path = raw_dir / "insider_transfers.json.gz"
         tr_existing = load_gz_json(tr_path, default={}) or {}
         old_tr: list[dict[str, Any]] = list(tr_existing.get("items") or [])
+        new_tr: list[dict[str, Any]] = []
         try:
             tw_tr = client.get_json(URL_TWSE_TRANSFER)
             tp_tr = client.get_json(URL_TPEX_TRANSFER)
             new_tr = parse_insider_transfers(tw_tr, tp_tr)
+            print(f"  當日 OpenAPI 內部人轉讓: {len(new_tr)} 筆")
+        except Exception as exc:
+            print(f"  ERR 內部人轉讓 OpenAPI: {exc}")
+        if args.backfill_transfers_days > 0:
+            print(f"  執行近 {args.backfill_transfers_days} 天 MOPS ajax_t56sb12 申報轉讓回補...")
+            new_tr.extend(_fetch_mops_t56sb12_backfill(client, args.backfill_transfers_days))
+        if new_tr or old_tr:
             cutoff_t = (now_tw() - timedelta(days=30)).strftime("%Y-%m-%d")
             dedup_t: dict[tuple[Any, ...], dict[str, Any]] = {}
             for it in old_tr + new_tr:
@@ -802,9 +905,9 @@ def main() -> int:
                 {"schema_version": 1, "updated_at": now_tw_iso(), "items": final_tr},
             )
             sell_cnt = sum(1 for x in final_tr if x.get("is_sell"))
-            print(f"  OK 內部人轉讓當日={len(new_tr)} 筆，近30日累積={len(final_tr)} 筆（賣股類={sell_cnt}）")
-        except Exception as exc:
-            print(f"  ERR 內部人轉讓: {exc}")
+            print(f"  OK 內部人轉讓新增={len(new_tr)} 筆，近30日累積={len(final_tr)} 筆（賣股類={sell_cnt}）")
+        else:
+            print("  SKIP 無新舊內部人轉讓資料")
 
         print("[corp] 5. 抓取注意股單月自結 EPS 重訊（t187ap04_L / mopsfin_t187ap04_O）...")
         se_path = raw_dir / "self_reported_eps.json.gz"

@@ -415,11 +415,83 @@ class TestSevenExtremeStockModels(unittest.TestCase):
 
 class TestVerdictAndRiskRules(unittest.TestCase):
     def test_verdict_strong_growth(self) -> None:
-        rev_m = {"yoy": 63.5, "yoy_3m": 52.0, "yoy_12m": 38.0, "accel": 14.0, "hi_months": 15, "series_48m": [[2611, 100, 63.5, 5.0]]}
+        rev_m = {"rev_k": 120_000, "yoy": 63.5, "cum_yoy": 48.0, "yoy_3m": 52.0, "yoy_12m": 38.0, "accel": 14.0, "hi_months": 15, "series_48m": [[2611, 120000, 63.5, 5.0]]}
         sq = [{"gm": 40.0, "om": 25.0, "ni_p": 100}, {"gm": 45.0, "om": 30.0, "ni_p": 150}]
-        vd, reasons = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": 500}, {"pctile": 60, "zone": "合理區"}, [])
+        vd, reasons = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": 500, "ttm_op": 450, "ni_p": 150}, {"pctile": 60, "zone": "合理區"}, [], ind_code="24", name="台積電", risks={"bitmask": 0})
         self.assertEqual(vd, "strong_growth")
         self.assertGreaterEqual(len(reasons), 2)
+
+    def test_verdict_loss_making_2530_never_strong_growth(self) -> None:
+        rev_m = {"rev_k": 800_000, "yoy": 21143.8, "cum_yoy": -1.71, "yoy_3m": 7924.7, "yoy_12m": 150.0, "accel": 7774.7, "hi_months": 47, "series_48m": [[2611, 800000, 21143.8, 120.0]]}
+        sq = [{"gm": -10.0, "om": -50.0, "ni_p": -100}, {"gm": -20.0, "om": -240.0, "ni_p": -120}]
+        vd, _ = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": -192084, "ttm_op": -114412, "ni_p": -120}, {"pctile": 10, "zone": "便宜區"}, [], ind_code="14", name="華建", risks={"bitmask": 4, "gov": {"s": "red"}})
+        self.assertNotEqual(vd, "strong_growth")
+
+    def test_verdict_op_loss_and_micro_rev_blocked(self) -> None:
+        rev_ok = {"rev_k": 100_000, "yoy": 40.0, "cum_yoy": 30.0, "yoy_3m": 35.0, "yoy_12m": 10.0, "accel": 25.0, "hi_months": 12, "series_48m": [[2611, 100000, 40.0, 5.0]]}
+        sq = [{"gm": 20.0, "om": -5.0, "ni_p": 10}, {"gm": 25.0, "om": -2.0, "ni_p": 50}]
+        vd_op, _ = bf.classify_verdict(rev_ok, sq, {"ttm_ni_p": 100, "ttm_op": -20, "ni_p": 50}, {"pctile": 50, "zone": "合理區"}, [], ind_code="24", name="業外股")
+        self.assertNotEqual(vd_op, "strong_growth")
+        rev_tiny = dict(rev_ok, rev_k=30_000)
+        vd_tiny, _ = bf.classify_verdict(rev_tiny, sq, {"ttm_ni_p": 100, "ttm_op": 80, "ni_p": 50}, {"pctile": 50, "zone": "合理區"}, [], ind_code="24", name="微營收")
+        self.assertNotEqual(vd_tiny, "strong_growth")
+
+    def test_verdict_double_red_and_purity_red_downgrade_to_steady(self) -> None:
+        rev_m = {"rev_k": 200_000, "yoy": 50.0, "cum_yoy": 40.0, "yoy_3m": 45.0, "yoy_12m": 20.0, "accel": 25.0, "hi_months": 20, "series_48m": [[2611, 200000, 50.0, 5.0]]}
+        sq = [{"gm": 30.0, "om": 15.0, "ni_p": 100}, {"gm": 35.0, "om": 20.0, "ni_p": 150}]
+        lq = {"ttm_ni_p": 500, "ttm_op": 400, "ni_p": 150, "ttm_eps": 5.0}
+        rk2 = {"bitmask": 5, "cash": {"s": "red"}, "purity": {"s": "green"}, "gov": {"s": "red"}, "pressure": {"s": "green"}}
+        vd2, rsn2 = bf.classify_verdict(rev_m, sq, lq, {"pctile": 50, "zone": "合理區"}, [], ind_code="24", name="雙紅燈", risks=rk2)
+        self.assertEqual(vd2, "steady")
+        self.assertIn("降階", rsn2[0])
+
+        rk_pur = {"bitmask": 2, "cash": {"s": "green"}, "purity": {"s": "red"}, "gov": {"s": "green"}, "pressure": {"s": "green"}}
+        vd_p, rsn_p = bf.classify_verdict(rev_m, sq, lq, {"pctile": 50, "zone": "合理區"}, [], ind_code="24", name="業外灌水", risks=rk_pur)
+        self.assertEqual(vd_p, "steady")
+        self.assertIn("業外灌水", rsn_p[0])
+
+    def test_construction_cum_yoy_gate_and_cash_flow_yellow(self) -> None:
+        rev_low_cum = {"rev_k": 500_000, "yoy": 80.0, "cum_yoy": 10.0, "yoy_3m": 60.0, "yoy_12m": 5.0, "accel": 55.0, "hi_months": 24, "series_48m": [[2611, 500000, 80.0, 20.0]]}
+        sq = [{"gm": 25.0, "om": 15.0, "ni_p": 100}, {"gm": 30.0, "om": 20.0, "ni_p": 200}]
+        vd_low, _ = bf.classify_verdict(rev_low_cum, sq, {"ttm_ni_p": 500, "ttm_op": 400, "ni_p": 200}, {"pctile": 50, "zone": "合理區"}, [], ind_code="14", name="某建商")
+        self.assertNotEqual(vd_low, "strong_growth")
+
+        rev_ok = dict(rev_low_cum, cum_yoy=35.0)
+        vd_ok, _ = bf.classify_verdict(rev_ok, sq, {"ttm_ni_p": 500, "ttm_op": 400, "ni_p": 200}, {"pctile": 50, "zone": "合理區"}, [], ind_code="14", name="某建商")
+        self.assertEqual(vd_ok, "strong_growth")
+
+        # 營建股獲利或流動比>=150%時現金流改黃燈（不誤喊現增紅燈）
+        lq_con_ok = {"ttm_ocf": -200, "ttm_ni": 300, "ttm_op": 350, "ttm_pretax": 360, "debt_r": 55.0, "curr_r": 165.0, "bvps": 20.0, "neg_ocf_streak_2": True}
+        rk_ok = bf.evaluate_risk_lights("14", "某建商", lq_con_ok, [lq_con_ok], None, {"pledge_pct": 10.0}, 0.0)
+        self.assertEqual(rk_ok["cash"]["s"], "yellow")
+        self.assertIn("營建交屋週期波動", rk_ok["cash"]["label"])
+        # 虧損且流動比<120%才亮紅燈
+        lq_con_bad = {"ttm_ocf": -500, "ttm_ni": -200, "cash_end": 100, "ttm_op": -180, "ttm_pretax": -200, "debt_r": 72.0, "curr_r": 110.0, "bvps": 12.0}
+        rk_bad = bf.evaluate_risk_lights("14", "危建商", lq_con_bad, [lq_con_bad], None, {"pledge_pct": 10.0}, 0.0)
+        self.assertEqual(rk_bad["cash"]["s"], "red")
+
+    def test_classify_self_eps_surprise_all_6_cases(self) -> None:
+        self.assertIn("由盈轉虧", bf.classify_self_eps_surprise(-0.03, 0.46)[0])
+        self.assertIn("單月自結虧損", bf.classify_self_eps_surprise(-0.60, -1.08)[0])
+        self.assertIn("單月爆表", bf.classify_self_eps_surprise(0.35, 0.47)[0])
+        self.assertIn("優於上季節奏", bf.classify_self_eps_surprise(0.55, 0.95)[0])
+        self.assertIn("單月自結轉盈", bf.classify_self_eps_surprise(0.05, -0.20)[0])
+        self.assertIn("低於上季節奏", bf.classify_self_eps_surprise(0.10, 1.00)[0])
+        self.assertIn("符合上季水準", bf.classify_self_eps_surprise(1.82, 4.56)[0])
+
+    def test_parse_t56sb12_html_handles_th_col_and_entities(self) -> None:
+        html = """
+        <table>
+          <tr><th></th><td>115/12/21</td><td>6213</td><td>聯茂</td><td>董事本人</td><td>蔡馨&#26291;</td><td>一般交易</td><td>100,000</td><td></td><td></td><td></td><td>500,000</td><td>100,000</td><td>0</td><td>400,000</td><td>0</td><td>115/12/24 ~ 116/01/23</td><td></td></tr>
+          <tr><th>已取消</th><td>115/12/21</td><td>2330</td><td>台積電</td><td>董事本人</td><td>甲</td><td>一般交易</td><td>50,000</td><td></td><td></td><td></td><td>0</td><td>50,000</td><td>0</td><td>0</td><td>0</td><td>115/12/24 ~ 116/01/23</td><td></td></tr>
+        </table>
+        """
+        rows = fc.parse_t56sb12_html(html, "TWSE")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["code"], "6213")
+        self.assertEqual(rows[0]["person"], "蔡馨暳")
+        self.assertTrue(rows[0]["is_sell"])
+        self.assertEqual(rows[0]["lots"], 100.0)
 
     def test_verdict_chip_air(self) -> None:
         rev_m = {"yoy": -30.0, "yoy_3m": -25.0, "yoy_12m": -10.0, "accel": -15.0, "hi_months": 0, "series_48m": [[2611, 50, -30.0, -5.0]]}
@@ -470,7 +542,7 @@ class TestVerdictAndRiskRules(unittest.TestCase):
 
 
 class TestBuiltArtifactsIntegrity(unittest.TestCase):
-    """若 data/ 已建置，實測驗證所有體積上限、無 NaN/Inf 與代表股存在。"""
+    """若 data/ 已建置，實測驗證所有體積上限、無 NaN/Inf、v1.1 零虧損與代表股存在。"""
 
     def test_built_files_size_and_nan_free(self) -> None:
         idx_path = ROOT / "data" / "fundamental_index.json"
@@ -496,14 +568,30 @@ class TestBuiltArtifactsIntegrity(unittest.TestCase):
 
         alerts_path = ROOT / "data" / "alerts_feed.json"
         self.assertLess(alerts_path.stat().st_size, 120 * 1024)
-        json.loads(alerts_path.read_text(encoding="utf-8"), parse_constant=reject_const)
+        alerts = json.loads(alerts_path.read_text(encoding="utf-8"), parse_constant=reject_const)
+        for s in alerts.get("self_eps", []):
+            self.assertIn("surprise_tag", s)
 
         buckets = glob.glob(str(ROOT / "data" / "buckets" / "*.json"))
         self.assertEqual(len(buckets), 200)
         for bp in buckets:
             bsz = os.path.getsize(bp)
             self.assertLess(bsz, 150 * 1024, f"{bp} = {bsz}")
-            json.loads(Path(bp).read_text(encoding="utf-8"), parse_constant=reject_const)
+            b_obj = json.loads(Path(bp).read_text(encoding="utf-8"), parse_constant=reject_const)
+            for c, d in b_obj.get("s", {}).items():
+                if d.get("vd") == "strong_growth":
+                    self.assertGreater(d["q_ttm"].get("ni_p") or 0, 0, f"Loss-making in strong_growth: {c}")
+                    is_hold = d["ic"] == "17" or d["n"].endswith(("投控", "金控", "金"))
+                    if not is_hold:
+                        self.assertGreater(d["q_ttm"].get("op") or 0, 0, f"OP<=0 in strong_growth: {c}")
+
+    def test_built_2530_not_strong_growth_and_has_yellow_cash(self) -> None:
+        bp = ROOT / "data" / "buckets" / common.bucket_filename("2530")
+        if not bp.exists():
+            self.skipTest("data/ 尚未建置")
+        d2530 = json.loads(bp.read_text(encoding="utf-8"))["s"]["2530"]
+        self.assertNotEqual(d2530["vd"], "strong_growth")
+        self.assertEqual(d2530["rk"]["cash"]["s"], "yellow")
 
     def test_built_4763_and_5314_no_split_distortion(self) -> None:
         idx_path = ROOT / "data" / "fundamental_index.json"

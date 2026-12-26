@@ -215,3 +215,77 @@ test("26. Taiwan color convention uses rose/red for up and emerald/green for dow
   assert.match(html, /\.tw-up\s*\{\s*color:\s*#e11d48/);
   assert.match(html, /\.tw-down\s*\{\s*color:\s*#059669/);
 });
+
+// --- v1.1 手機介面根治、排序篩選、圖表封頂測試 ---
+
+test("27. Mobile modal uses 100dvh flex drawer CSS with zero legacy vh calc clipping", () => {
+  assert.match(html, /#stockModal\[open\]\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
+  assert.match(html, /height:\s*100dvh;/);
+  assert.match(html, /max-height:\s*100dvh;/);
+  assert.match(html, /safe-area-inset-top/);
+  assert.doesNotMatch(html, /max-h-\[92vh\]/);
+  assert.doesNotMatch(html, /calc\(92vh-60px\)/);
+  assert.match(html, /id="modalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
+});
+
+test("28. #modalScreenerLink is visible on mobile (no hidden class) and v1.1 controls exist", () => {
+  const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
+  assert.ok(linkMatch, "Missing #modalScreenerLink");
+  assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
+  assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
+  assert.ok(html.includes('id="filterStrongRs"'));
+  assert.ok(html.includes('id="sortSelect"'));
+  assert.ok(html.includes("v1.1"));
+  assert.equal(manifest.name.includes("v1.1"), true);
+});
+
+test("29. Sticky first column class present in CSS and all 5 table builders", () => {
+  assert.match(html, /\.table-sticky td\.col-sticky-first[\s\S]*left:\s*0;/);
+  const hits = (appJs.match(/col-sticky-first/g) || []).length;
+  assert.ok(hits >= 12, `Expected >=12 sticky column markers across 5 tabs, got ${hits}`);
+});
+
+test("30. computeCompositeScore caps extreme YoY at +150% and penalizes red flags", () => {
+  const steadyHighRs = { rs: 92, y3: 85, ry: 90, hi: 47, rd: 1, vd: 1, bm: 0 };
+  const extremeOutlierLowRs = { rs: 35, y3: 8000, ry: 21143, hi: 47, rd: 0, vd: 1, bm: 0 };
+  const redFlagStock = { rs: 92, y3: 85, ry: 90, hi: 47, rd: 1, vd: 1, bm: 4 };
+  assert.ok(EX.computeCompositeScore(steadyHighRs) > EX.computeCompositeScore(extremeOutlierLowRs));
+  assert.equal(EX.computeCompositeScore(steadyHighRs) - EX.computeCompositeScore(redFlagStock), 18);
+});
+
+test("31. sortStockRows supports composite, rs, yoy, and cheap modes", () => {
+  const sample = [
+    { c: "A", rs: 60, ry: 20, y3: 20, hi: 0, rd: 0, vd: 1, bm: 0, vp: 80 },
+    { c: "B", rs: 95, ry: 80, y3: 70, hi: 24, rd: 1, vd: 1, bm: 0, vp: 50 },
+    { c: "C", rs: 50, ry: 500, y3: 300, hi: 12, rd: 0, vd: 1, bm: 0, vp: 15 },
+    { c: "D", rs: 70, ry: 10, y3: 10, hi: 0, rd: 0, vd: 3, bm: 0, vp: null },
+  ];
+  assert.equal(EX.sortStockRows(sample, "composite")[0].c, "B");
+  assert.equal(EX.sortStockRows(sample, "rs")[0].c, "B");
+  assert.equal(EX.sortStockRows(sample, "yoy")[0].c, "C");
+  assert.deepEqual(
+    EX.sortStockRows(sample, "cheap").map((x) => x.c),
+    ["C", "B", "A", "D"],
+  );
+});
+
+test("32. clampSeriesForPlot clamps extreme YoY/margins while preserving raw tooltip values", () => {
+  const resYoy = EX.clampSeriesForPlot([-250, -50, 120, 21143.8, null], -100, 300);
+  assert.deepEqual(JSON.parse(JSON.stringify(resYoy.plotted)), [-100, -50, 120, 300, null]);
+  assert.deepEqual(JSON.parse(JSON.stringify(resYoy.raw)), [-250, -50, 120, 21143.8, null]);
+  assert.equal(resYoy.clampedCount, 2);
+
+  const resMargin = EX.clampSeriesForPlot([-4420, 35.2, 220], -100, 100);
+  assert.deepEqual(JSON.parse(JSON.stringify(resMargin.plotted)), [-100, 35.2, 100]);
+  assert.deepEqual(JSON.parse(JSON.stringify(resMargin.raw)), [-4420, 35.2, 220]);
+  assert.equal(resMargin.clampedCount, 2);
+});
+
+test("33. app.js includes river empty-state guidance and latest-point highlight", () => {
+  assert.ok(appJs.includes("riverEmptyState"));
+  assert.ok(appJs.includes("本股近 4 季虧損或無有效本益比資料"));
+  assert.ok(appJs.includes("i === lastIdx ? 5 : 0"));
+  assert.ok(appJs.includes("YoY 線封頂 ±300%（滑過看原值）"));
+  assert.ok(appJs.includes("三率封頂 ±100%（滑過看原值）"));
+});
+
