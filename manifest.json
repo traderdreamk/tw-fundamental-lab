@@ -1,0 +1,17 @@
+{
+  "name": "台股飆股 30 秒白話基本面 v1.0",
+  "short_name": "白話基本面",
+  "description": "專為動能鎖漲交易者打造的台股 30 秒白話基本面・月營收加速度・免算 PE/PB/PSR 估值溫度計與財報排雷翻譯機",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#050914",
+  "theme_color": "#050914",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%230ea5e9'/%3E%3Cstop offset='100%25' stop-color='%23f43f5e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='42' fill='url(%23g)'/%3E%3Crect x='36' y='108' width='22' height='46' rx='6' fill='white' opacity='0.85'/%3E%3Crect x='72' y='84' width='22' height='70' rx='6' fill='white' opacity='0.92'/%3E%3Crect x='108' y='56' width='22' height='98' rx='6' fill='white'/%3E%3Cpath d='M36 92 L78 68 L118 44 L156 32' fill='none' stroke='%23fde047' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='156' cy='32' r='10' fill='%23fde047'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

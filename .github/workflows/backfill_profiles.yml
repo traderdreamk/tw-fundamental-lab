@@ -1,0 +1,93 @@
+name: 分批補齊主營業務簡介（自動煞車）
+
+on:
+  schedule:
+    # 每 4 小時自動補抓一批，2,000 檔補滿後自動煞車不 commit
+    - cron: '15 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      run_rev_backfill:
+        description: '同時補抓缺漏月營收'
+        required: false
+        type: boolean
+        default: false
+      run_fin_backfill:
+        description: '同時補抓缺漏季財報'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: tw-fund-data-lock
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  backfill-profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 取得本專案最新程式碼
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 淺抓姊妹站 tw-backtest-lab（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-backtest-lab
+          ref: main
+          fetch-depth: 1
+          path: _ext/lab
+
+      - name: 淺抓姊妹站 tw-stock-screener（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-stock-screener
+          ref: main
+          fetch-depth: 1
+          path: _ext/screener
+
+      - name: 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安裝 Python 相依套件
+        run: pip install -r requirements.txt
+
+      - name: 選擇性補齊月營收或季財報缺漏
+        run: |
+          if [ "${{ inputs.run_rev_backfill }}" = "true" ]; then
+            python scripts/fetch_revenues.py --months 48 --incremental --max-minutes 10
+          fi
+          if [ "${{ inputs.run_fin_backfill }}" = "true" ]; then
+            python scripts/fetch_financials.py --quarters 20 --annual-years 4 --incremental --max-minutes 12
+          fi
+
+      - name: 分批補抓公司主要經營業務（ajax_t05st03，上限 10 分鐘）
+        run: python scripts/backfill_profiles.py --max-minutes 10 --screener-dir _ext/screener
+
+      - name: 僅於主營業務有新增時重建分桶並推送
+        run: |
+          if git diff --quiet data/raw/; then
+            echo "主營業務已補滿或本輪無新增，自動煞車不重建不 commit"
+            exit 0
+          fi
+          python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --update-buckets always
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "無最終輸出差異"
+          else
+            git commit -m "data: 分批補齊公司主要經營業務簡介"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main
+              git push && exit 0
+              sleep 4
+            done
+            exit 1
+          fi

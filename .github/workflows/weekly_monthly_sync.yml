@@ -1,0 +1,127 @@
+name: 月營收＆每週財報／設質／法說會同步
+
+on:
+  schedule:
+    # 每月 10、11、12、15 日 台灣時間 21:35 抓取月營收（UTC 13:35）
+    - cron: '35 13 10,11,12,15 * *'
+    # 每週六 台灣時間 10:00 同步季財報、基本資料、董監設質與法說會 PDF（UTC 02:00）
+    - cron: '0 2 * * 6'
+  workflow_dispatch:
+    inputs:
+      full_backfill:
+        description: '是否全量回補 48 月營收＋20 季財報＋4 年年報（耗時約 20 分鐘）'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: tw-fund-data-lock
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  weekly-monthly-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 取得本專案最新程式碼
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 淺抓姊妹站 tw-backtest-lab（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-backtest-lab
+          ref: main
+          fetch-depth: 1
+          path: _ext/lab
+
+      - name: 淺抓姊妹站 tw-stock-screener（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-stock-screener
+          ref: main
+          fetch-depth: 1
+          path: _ext/screener
+
+      - name: 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 設定 Node.js 環境
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安裝 Python 相依套件
+        run: pip install -r requirements.txt
+
+      - name: 執行前後端自動化測試
+        run: |
+          python -m py_compile scripts/*.py tests/*.py
+          python -m unittest discover -s tests -v
+          node --check assets/app.js
+          node --check assets/demo_bundle.js
+          node --test tests/test_frontend.mjs
+
+      - name: 同步月營收（t21sc03 + OpenAPI）
+        run: |
+          if [ "${{ inputs.full_backfill }}" = "true" ]; then
+            python scripts/fetch_revenues.py --months 48 --max-minutes 14
+          else
+            python scripts/fetch_revenues.py --months 48 --incremental --max-minutes 8
+          fi
+
+      - name: 同步季財報、基本資料、董監設質與法說會 PDF
+        run: |
+          TW_DOW=$(TZ=Asia/Taipei date +%u)
+          if [ "${{ inputs.full_backfill }}" = "true" ]; then
+            python scripts/fetch_financials.py --quarters 20 --annual-years 4 --max-minutes 18
+            python scripts/fetch_corporate.py --mode all --backfill-mops-days 10
+          elif [ "$TW_DOW" = "6" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python scripts/fetch_financials.py --quarters 20 --annual-years 4 --incremental --max-minutes 12
+            python scripts/fetch_corporate.py --mode weekly
+          else
+            echo "平日月營收捕手模式，略過週更財報與董監明細"
+          fi
+
+      - name: 重建全市場索引、跨站 API 與 200 分桶
+        run: python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --update-buckets always
+
+      - name: 驗證 JSON 體積上限與格式
+        run: |
+          python -c "
+          import glob, json, os
+          def check(path, limit):
+              sz = os.path.getsize(path)
+              assert sz < limit, f'{path} too large: {sz} >= {limit}'
+              json.load(open(path, encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+              return sz
+          check('data/fundamental_index.json', 450*1024)
+          check('data/api/fundamental_api.json', 50*1024)
+          check('data/alerts_feed.json', 120*1024)
+          for p in glob.glob('data/buckets/*.json'):
+              check(p, 150*1024)
+          print('All JSON checks OK')
+          "
+
+      - name: 提交更新資料（安全 rebase 防撞重試）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "無新資料變更"
+          else
+            git commit -m "data: 同步月營收、季財報、董監設質與法說會簡報"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main
+              git push && exit 0
+              sleep 4
+            done
+            exit 1
+          fi

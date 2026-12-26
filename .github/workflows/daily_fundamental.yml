@@ -1,0 +1,115 @@
+name: 每日盤後輕量更新（估值溫度計・自結EPS・內部人賣股）
+
+on:
+  schedule:
+    # 台灣時間週一至週五 22:40（UTC 14:40，排在姊妹站盤後更新完成後）
+    - cron: '40 14 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      force_buckets:
+        description: '強制重建全部 200 個個股分桶（平日預設不改動以節省 Git 體積）'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: tw-fund-data-lock
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  daily-fundamental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 取得本專案最新程式碼
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 淺抓姊妹站 tw-backtest-lab（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-backtest-lab
+          ref: main
+          fetch-depth: 1
+          path: _ext/lab
+
+      - name: 淺抓姊妹站 tw-stock-screener（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-stock-screener
+          ref: main
+          fetch-depth: 1
+          path: _ext/screener
+
+      - name: 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 設定 Node.js 環境
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安裝 Python 相依套件
+        run: pip install -r requirements.txt
+
+      - name: 執行前後端自動化測試（通過才更新資料）
+        run: |
+          python -m py_compile scripts/*.py tests/*.py
+          python -m unittest discover -s tests -v
+          node --check assets/app.js
+          node --check assets/demo_bundle.js
+          node --test tests/test_frontend.mjs
+
+      - name: 抓取當日官方 PE/PB、內部人轉讓與注意股自結 EPS
+        run: python scripts/fetch_corporate.py --mode daily
+
+      - name: 重建首頁索引與跨站 API（僅週五或手動指定才更新 200 分桶）
+        run: |
+          TW_DOW=$(TZ=Asia/Taipei date +%u)
+          if [ "${{ inputs.force_buckets }}" = "true" ] || [ "$TW_DOW" = "5" ]; then
+            BUCKET_MODE="always"
+          else
+            BUCKET_MODE="never"
+          fi
+          echo "台灣星期=$TW_DOW -> update-buckets=$BUCKET_MODE"
+          python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --update-buckets "$BUCKET_MODE"
+
+      - name: 驗證輸出 JSON 體積上限與格式完整性
+        run: |
+          python -c "
+          import glob, json, os
+          def check(path, limit):
+              sz = os.path.getsize(path)
+              assert sz < limit, f'{path} too large: {sz} >= {limit}'
+              json.load(open(path, encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+              return sz
+          s_idx = check('data/fundamental_index.json', 450*1024)
+          s_api = check('data/api/fundamental_api.json', 50*1024)
+          s_alt = check('data/alerts_feed.json', 120*1024)
+          buckets = glob.glob('data/buckets/*.json')
+          max_b = max((check(p, 150*1024) for p in buckets), default=0)
+          print(f'JSON checks OK: index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B')
+          "
+
+      - name: 提交更新資料（安全 rebase 防撞重試）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "今日無新資料變更"
+          else
+            git commit -m "data: 每日盤後更新估值位階、自結EPS與內部人賣股"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main
+              git push && exit 0
+              sleep 4
+            done
+            exit 1
+          fi
