@@ -542,7 +542,7 @@ class TestVerdictAndRiskRules(unittest.TestCase):
 
 
 class TestBuiltArtifactsIntegrity(unittest.TestCase):
-    """若 data/ 已建置，實測驗證所有體積上限、無 NaN/Inf、v1.1 零虧損與代表股存在。"""
+    """若 data/ 已建置，實測驗證所有體積上限、307 桶、無 NaN/Inf、mtime=0、v2.0 零暗病。"""
 
     def test_built_files_size_and_nan_free(self) -> None:
         idx_path = ROOT / "data" / "fundamental_index.json"
@@ -555,29 +555,41 @@ class TestBuiltArtifactsIntegrity(unittest.TestCase):
         idx_sz = idx_path.stat().st_size
         self.assertLess(idx_sz, 450 * 1024, f"index={idx_sz}")
         idx = json.loads(idx_path.read_text(encoding="utf-8"), parse_constant=reject_const)
+        self.assertEqual(idx.get("schema_version"), 2)
+        self.assertEqual(idx.get("num_buckets"), 307)
         codes = {r[0] for r in idx["rows"]}
         for rep in ("2330", "2881", "6446", "4174", "6588", "6865", "4763", "3661", "5314"):
             self.assertIn(rep, codes, f"Missing representative stock {rep}")
-        # 無 00xx ETF
-        self.assertFalse(any(c.startswith("00") for c in codes))
+        # 無 00xx ETF 與 91xx TDR
+        self.assertFalse(any(c.startswith(("00", "91")) for c in codes))
+        for tdr in ("9103", "9105", "9110", "9136"):
+            self.assertNotIn(tdr, codes)
 
         api_path = ROOT / "data" / "api" / "fundamental_api.json"
         self.assertLess(api_path.stat().st_size, 50 * 1024)
         api = json.loads(api_path.read_text(encoding="utf-8"), parse_constant=reject_const)
+        self.assertEqual(api.get("schema_version"), 2)
+        self.assertEqual(api.get("cols"), ["vm", "vp", "rm", "ry", "fl"])
         self.assertIn("2330", api["s"])
+        self.assertEqual(len(api["s"]["2330"]), 5)
 
         alerts_path = ROOT / "data" / "alerts_feed.json"
         self.assertLess(alerts_path.stat().st_size, 120 * 1024)
         alerts = json.loads(alerts_path.read_text(encoding="utf-8"), parse_constant=reject_const)
+        self.assertEqual(alerts.get("schema_version"), 2)
+        self.assertIn("upcoming_spo", alerts)
+        self.assertIn("active_cb_hot", alerts)
         for s in alerts.get("self_eps", []):
             self.assertIn("surprise_tag", s)
+            self.assertIn("span_months", s)
 
-        buckets = glob.glob(str(ROOT / "data" / "buckets" / "*.json"))
-        self.assertEqual(len(buckets), 200)
+        buckets = sorted(glob.glob(str(ROOT / "data" / "buckets" / "*.json")))
+        self.assertEqual(len(buckets), 307)
         for bp in buckets:
             bsz = os.path.getsize(bp)
-            self.assertLess(bsz, 150 * 1024, f"{bp} = {bsz}")
+            self.assertLess(bsz, 120 * 1024, f"{bp} = {bsz}")
             b_obj = json.loads(Path(bp).read_text(encoding="utf-8"), parse_constant=reject_const)
+            self.assertTrue(len(b_obj.get("s", {})) >= 1, f"Empty bucket: {bp}")
             for c, d in b_obj.get("s", {}).items():
                 if d.get("vd") == "strong_growth":
                     self.assertGreater(d["q_ttm"].get("ni_p") or 0, 0, f"Loss-making in strong_growth: {c}")
@@ -592,6 +604,17 @@ class TestBuiltArtifactsIntegrity(unittest.TestCase):
         d2530 = json.loads(bp.read_text(encoding="utf-8"))["s"]["2530"]
         self.assertNotEqual(d2530["vd"], "strong_growth")
         self.assertEqual(d2530["rk"]["cash"]["s"], "yellow")
+
+    def test_built_1438_1808_2002_excluded_from_strong_growth(self) -> None:
+        idx_path = ROOT / "data" / "fundamental_index.json"
+        if not idx_path.exists():
+            self.skipTest("data/ 尚未建置")
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        cols = idx["cols"]
+        rows = {r[0]: dict(zip(cols, r)) for r in idx["rows"]}
+        for bad_c in ("1438", "1808", "2002"):
+            if bad_c in rows:
+                self.assertNotEqual(rows[bad_c]["vd"], 1, f"{bad_c} 不應列入 strong_growth")
 
     def test_built_4763_and_5314_no_split_distortion(self) -> None:
         idx_path = ROOT / "data" / "fundamental_index.json"
@@ -609,6 +632,317 @@ class TestBuiltArtifactsIntegrity(unittest.TestCase):
         if d5314["val"]["pe"] and d5314["val"]["ope"]:
             err = abs(d5314["val"]["pe"] - d5314["val"]["ope"]) / d5314["val"]["ope"] * 100.0
             self.assertLess(err, 5.0, f"5314 市值法 PE 誤差過大: {d5314['val']['pe']} vs {d5314['val']['ope']}")
+
+    def test_built_raw_gz_mtime_zero(self) -> None:
+        import struct
+        gz_files = sorted(glob.glob(str(ROOT / "data" / "raw" / "*.json.gz")))
+        if not gz_files:
+            self.skipTest("data/raw/ 無 gz 檔")
+        for gp in gz_files:
+            with open(gp, "rb") as f:
+                hdr = f.read(10)
+            mtime = struct.unpack("<I", hdr[4:8])[0]
+            self.assertEqual(mtime, 0, f"{gp} gzip mtime != 0: {mtime}")
+
+
+class TestV20Upgrades(unittest.TestCase):
+    """v2.0 P0 11 項排雷 ＋ P1 5 大新武器完整單元測試。"""
+
+    def test_is_common_stock_code_rejects_tdr_91xx(self) -> None:
+        for tdr in ("9103", "9105", "9110", "9136"):
+            self.assertFalse(common.is_common_stock_code(tdr))
+        self.assertTrue(common.is_common_stock_code("9910"))
+
+    def test_num_buckets_prime_307(self) -> None:
+        self.assertEqual(common.NUM_BUCKETS, 307)
+        self.assertEqual(common.bucket_id_for_code("2330"), 2330 % 307)
+        self.assertEqual(common.bucket_filename("2330"), f"{2330 % 307:03d}.json")
+
+    def test_atomic_write_gz_json_uses_mtime_zero(self) -> None:
+        import struct, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "t.json.gz"
+            common.atomic_write_gz_json(p, {"ok": 1})
+            mtime = struct.unpack("<I", p.read_bytes()[4:8])[0]
+            self.assertEqual(mtime, 0)
+
+    def test_self_eps_6614_wide_recent_one_month_wrapped(self) -> None:
+        rec = {
+            "公司代號": "6614", "公司名稱": "資拓宏宇", "發言日期": "115/12/18",
+            "主旨": "係因本公司有價證券於集中交易市場達公布注意交易資訊標準",
+            "說明": (
+                "4.財務業務資訊:\n"
+                "項目          最近一個月   與去年同    最近一季   與去年同   (114Q4至\n"
+                "              (115年11月)  期增減％   (115年Q3)  期增減％   115Q3)\n"
+                "營業          1,066        68.50%      1,120      12.30%     4,500\n"
+                "收入(百萬)\n"
+                "稅前淨利          5       350.00%        -15    -120.00%        50\n"
+                "歸屬              4       400.00%        -12    -110.00%        40\n"
+                "母公司業主淨利(百萬)\n"
+                "每股盈餘(元)   0.05       408.00%      -0.20    -105.00%      0.55\n"
+            ),
+        }
+        p = fc.parse_self_reported_eps(rec)
+        self.assertIsNotNone(p)
+        self.assertEqual(p["eps"], 0.05)
+        self.assertEqual(p["eps_yoy"], 408.0)
+        self.assertEqual(p["rev_m"], 1066.0)
+        self.assertEqual(p["ni_m"], 4.0)
+        self.assertEqual(p["span_months"], 1)
+
+    def test_self_eps_3491_bare_roc_period(self) -> None:
+        rec = {
+            "公司代號": "3491", "公司名稱": "昇達科", "發言日期": "115/12/24",
+            "主旨": "達公布注意交易資訊標準",
+            "說明": "(一)單月 115/11 114/11 增減%\n營業收入(百萬元) 347 210 +65.2%\n稅前淨利(百萬元) 115 90 +27.8%\n歸屬母公司業主淨利(百萬元) 80 65 +23.1%\n每股盈餘(元) 1.17 1.30 -10.0%\n",
+        }
+        p = fc.parse_self_reported_eps(rec)
+        self.assertIsNotNone(p)
+        self.assertEqual(p["period_norm"], "115-11")
+        self.assertEqual(p["eps"], 1.17)
+        self.assertEqual(p["eps_yoy"], -10.0)
+        self.assertEqual(p["span_months"], 1)
+
+    def test_self_eps_6148_tax_after_pure_profit_label(self) -> None:
+        rec = {
+            "公司代號": "6148", "公司名稱": "驊宏資", "發言日期": "115/12/20",
+            "主旨": "達公布注意交易資訊標準",
+            "說明": "(1)單月 115年11月 114年11月 增減%\n營業收入(百萬元) 55 40 37.5%\n稅前淨利(百萬元) -4 2 -300%\n稅後純益淨利(百萬元) -3 1 -400%\n每股盈餘(元) -0.06 0.02 -400%\n",
+        }
+        p = fc.parse_self_reported_eps(rec)
+        self.assertIsNotNone(p)
+        self.assertEqual(p["ni_m"], -3.0)
+        self.assertEqual(p["eps"], -0.06)
+
+    def test_self_eps_6590_wrapped_net_income_label(self) -> None:
+        rec = {
+            "公司代號": "6590", "公司名稱": "普鴻", "發言日期": "115/12/20",
+            "主旨": "達公布注意交易資訊標準",
+            "說明": "(1)單月 115年11月 114年11月 增減%\n營業收入(百萬元) 62 50 24.0%\n歸屬母公司業主淨利\n(百萬元) 7.18 5.10 40.78%\n每股盈餘(元) 0.34 0.24 41.67%\n",
+        }
+        p = fc.parse_self_reported_eps(rec)
+        self.assertIsNotNone(p)
+        self.assertEqual(p["ni_m"], 7.18)
+        self.assertEqual(p["eps"], 0.34)
+
+    def test_self_eps_6274_circled_chinese_numeral_single_month(self) -> None:
+        rec = {
+            "公司代號": "6274", "公司名稱": "台燿", "發言日期": "115/12/15",
+            "主旨": "達公布注意交易資訊標準",
+            "說明": "(一)單月 115年11月 114年11月 增減%\n營業收入(百萬元) 6,411 2,300 178.7%\n稅前淨利(百萬元) 2,021 600 236.8%\n歸屬母公司業主淨利(百萬元) 1,355 408 232.1%\n每股盈餘(元) 4.51 1.36 231.6%\n",
+        }
+        p = fc.parse_self_reported_eps(rec)
+        self.assertIsNotNone(p)
+        self.assertEqual(p["span_months"], 1)
+        self.assertEqual(p["rev_m"], 6411.0)
+        self.assertEqual(p["eps"], 4.51)
+
+    def test_self_eps_bimonthly_and_quarterly_spans_and_scaling(self) -> None:
+        bi = {
+            "公司代號": "3000", "公司名稱": "雙月股", "發言日期": "115/12/20",
+            "主旨": "達公布注意交易資訊標準",
+            "說明": "(1)最近二個月累計 115年10~11月 114年10~11月 增減%\n營業收入(百萬元) 200 100 100%\n歸屬母公司業主淨利(百萬元) 30 15 100%\n每股盈餘(元) 1.00 0.50 100%\n",
+        }
+        pb = fc.parse_self_reported_eps(bi)
+        self.assertIsNotNone(pb)
+        self.assertEqual(pb["span_months"], 2)
+        tag_bi, est_bi = bf.classify_self_eps_surprise(1.00, 1.00, span_months=2)
+        self.assertAlmostEqual(est_bi, 1.50, places=2)
+        self.assertIn("優於", tag_bi)
+
+        tag_q, est_q = bf.classify_self_eps_surprise(1.20, 1.00, span_months=3)
+        self.assertAlmostEqual(est_q, 1.20, places=2)
+        self.assertIn("符合", tag_q)
+
+    def test_cross_check_self_eps_span_roc_to_ad_upgrade(self) -> None:
+        item = {"code": "6274", "period_norm": "115-11", "span_months": 1, "rev_m": 12800.0}
+        rev_by_ym = {"2026-10": [6478000, 1.0, 20.0, 0, 0, ""], "2026-11": [6410000, -1.0, 20.0, 0, 0, ""]}
+        out = bf.cross_check_self_eps_span(item, rev_by_ym)
+        self.assertEqual(out["span_months"], 2)
+        self.assertIn("營收校驗", out["span_label"])
+
+    def test_resolve_valuation_shares_par_transition_lock_6870_7734(self) -> None:
+        # 6870: issue_shares 已放大為 4x，但 26Q3 後無分割跳空 → 必須鎖定 bs_sh
+        sh, locked = bf.resolve_valuation_shares(118_700_000, {"bs_sh": 29_400_000, "qk": "2026-Q3"}, [])
+        self.assertTrue(locked)
+        self.assertEqual(sh, 29_400_000)
+        # 一旦 2026-10-15 出現 4.0x 跳空 → 解鎖改用新股數
+        sh2, locked2 = bf.resolve_valuation_shares(118_700_000, {"bs_sh": 29_400_000, "qk": "2026-Q3"}, [("2026-10-15", 4.0)])
+        self.assertFalse(locked2)
+        self.assertEqual(sh2, 118_700_000)
+
+    def test_verdict_construction_negative_lat_yoy_rejected(self) -> None:
+        rev_m = {"rev_k": 500_000, "yoy": -38.7, "cum_yoy": 40.0, "yoy_3m": 30.0, "yoy_12m": 15.0, "accel": 15.0, "hi_months": 0, "series_48m": [[2611, 500000, -38.7, -20.0]]}
+        sq = [{"gm": 25.0, "om": 15.0, "ni_p": 100}, {"gm": 30.0, "om": 20.0, "ni_p": 200}]
+        vd, _ = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": 500, "ttm_op": 400, "ttm_eps": 2.0, "ni_p": 200}, {"pctile": 50}, [], ind_code="14", name="潤隆")
+        self.assertNotEqual(vd, "strong_growth")
+
+    def test_verdict_substantive_profit_floor_and_flex_par(self) -> None:
+        rev_m = {"rev_k": 500_000, "yoy": 40.0, "cum_yoy": 30.0, "yoy_3m": 35.0, "yoy_12m": 10.0, "accel": 25.0, "hi_months": 12, "series_48m": [[2611, 500000, 40.0, 5.0]]}
+        sq_thin = [{"gm": 5.0, "om": 1.0, "ni_p": 10}, {"gm": 6.0, "om": 1.7, "ni_p": 10}]
+        # 2002 中鋼：EPS 0.03、OM 1.7% → 不可進 strong_growth
+        vd_thin, _ = bf.classify_verdict(rev_m, sq_thin, {"ttm_ni_p": 50, "ttm_op": 40, "ttm_eps": 0.03, "ni_p": 10}, {"pctile": 50}, [], ind_code="10", name="中鋼", par_val=10.0)
+        self.assertNotEqual(vd_thin, "strong_growth")
+        # 彈性面額 1 元：ttm_eps=0.10 → eps_eq10=1.0 >= 0.5 → 允許通過
+        vd_fx, _ = bf.classify_verdict(rev_m, sq_thin, {"ttm_ni_p": 50, "ttm_op": 40, "ttm_eps": 0.10, "ni_p": 10}, {"pctile": 50}, [], ind_code="24", name="彈性股", par_val=1.0)
+        self.assertEqual(vd_fx, "strong_growth")
+
+    def test_verdict_gm_down_om_up_wording_and_high_pctile_warning(self) -> None:
+        rev_m = {"rev_k": 500_000, "yoy": 40.0, "cum_yoy": 30.0, "yoy_3m": 35.0, "yoy_12m": 10.0, "accel": 25.0, "hi_months": 14, "series_48m": [[2611, 500000, 40.0, 5.0]]}
+        sq = [{"gm": 30.0, "om": 10.0, "ni_p": 100}, {"gm": 28.0, "om": 13.0, "ni_p": 150}]
+        vd, reasons = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": 500, "ttm_op": 400, "ttm_eps": 4.0, "ni_p": 150}, {"pctile": 94}, [], ind_code="24", name="控費強股")
+        self.assertEqual(vd, "strong_growth")
+        joined = " ".join(reasons)
+        self.assertNotIn("毛利率", joined)
+        self.assertIn("估值高檔警戒", joined)
+        # 在 pctile=50 時應明寫「營業利益率」
+        _vd2, rsn2 = bf.classify_verdict(rev_m, sq, {"ttm_ni_p": 500, "ttm_op": 400, "ttm_eps": 4.0, "ni_p": 150}, {"pctile": 50}, [], ind_code="24", name="控費強股")
+        self.assertIn("營業利益率", " ".join(rsn2))
+
+    def test_parse_t164sb03_sums_current_and_noncurrent_contract_liabilities(self) -> None:
+        import backfill_deep_bs as bdb
+        html = """
+        <table>
+          <tr><th>會計項目</th><th>115年09月30日</th><th>114年12月31日</th><th>114年09月30日</th></tr>
+          <tr><th></th><th>金額</th><th>%</th><th>金額</th><th>%</th><th>金額</th><th>%</th></tr>
+          <tr><td>現金及約當現金</td><td>1,000,000</td><td>10</td><td>900,000</td><td>10</td><td>800,000</td><td>10</td></tr>
+          <tr><td>應收帳款淨額</td><td>500,000</td><td>5</td><td>400,000</td><td>4</td><td>350,000</td><td>4</td></tr>
+          <tr><td>存貨</td><td>600,000</td><td>6</td><td>500,000</td><td>5</td><td>450,000</td><td>5</td></tr>
+          <tr><td>合約負債－流動</td><td>71,000</td><td>1</td><td>50,000</td><td>1</td><td>40,000</td><td>1</td></tr>
+          <tr><td>合約負債－非流動</td><td>180,000</td><td>2</td><td>100,000</td><td>1</td><td>90,000</td><td>1</td></tr>
+        </table>
+        """
+        # 補滿 >= 10 列確保不被過短防呆過濾
+        html = html.replace("</table>", "<tr><td>dummy</td><td>1</td></tr>" * 6 + "</table>")
+        res = bdb.parse_t164sb03_html(html)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["periods"]["2026-Q3"]["cl_tot"], 251000.0)
+        # 金控選擇頁應回傳 None
+        fin_sel = "<table><tr><td>公司代號</td><td>公司名稱</td></tr>" + "<tr><td>2881A</td><td>富邦金</td></tr>" * 12 + "</table>"
+        self.assertIsNone(bdb.parse_t164sb03_html(fin_sel))
+
+    def test_parse_t164sb05_extracts_capex_and_evaluate_deep_bs(self) -> None:
+        import backfill_deep_bs as bdb
+        html = (
+            "<table><tr><th>會計項目</th><th>115年01月01日至115年09月30日</th></tr>"
+            "<tr><th></th><th>金額</th></tr>"
+            "<tr><td>營業活動之淨現金流入（流出）</td><td>3,697,000</td></tr>"
+            "<tr><td>取得不動產、廠房及設備</td><td>-1,200,000</td></tr>"
+            "<tr><td>投資活動之淨現金流入（流出）</td><td>-1,500,000</td></tr>"
+            + "<tr><td>x</td><td>1</td></tr>" * 8 + "</table>"
+        )
+        cf_res = bdb.parse_t164sb05_html(html)
+        self.assertEqual(cf_res["periods"]["2026-Q3"]["capex_ytd"], -1200000.0)
+
+        cache_bull = {
+            "8996": {
+                "bs": {
+                    "2026-Q2": {"inv": 500000, "ar": 400000, "cl_tot": 180000, "has_cl_line": True},
+                    "2026-Q3": {"inv": 650000, "ar": 450000, "cl_tot": 250000, "has_cl_line": True},
+                },
+                "cf": {"2026-Q3": {"ocf_ytd": 3697000, "capex_ytd": -1200000}},
+            }
+        }
+        dbs_b = bf.evaluate_deep_bs("8996", "05", "2026-Q3", "2026-Q2", cache_bull, 1500000, 40.0, 50.0)
+        self.assertEqual(dbs_b["c"], 1)  # 📦 真接單備貨
+        self.assertAlmostEqual(dbs_b["fcf"], 24.97, places=2)
+
+        # 存貨大增但營收弱 → 紅燈塞貨；營建股 14 豁免
+        cache_st = {"9999": {"bs": {"2026-Q2": {"inv": 500000, "cl_tot": 0, "has_cl_line": False}, "2026-Q3": {"inv": 700000, "cl_tot": 0, "has_cl_line": False}}, "cf": {}}}
+        self.assertEqual(bf.evaluate_deep_bs("9999", "24", "2026-Q3", "2026-Q2", cache_st, 1000000, -5.0, -8.0)["c"], 3)
+        self.assertNotEqual(bf.evaluate_deep_bs("9999", "14", "2026-Q3", "2026-Q2", cache_st, 1000000, -5.0, -8.0)["c"], 3)
+
+    def test_parse_t108sb27_and_build_dividends_stock_par_val(self) -> None:
+        html = (
+            "<table>"
+            "<tr><td>2330</td><td>台積電</td><td>114年Q4</td><td>115/06/11</td><td>0</td><td>0</td><td></td><td>5.0</td><td>0</td><td>0</td><td>115/06/11</td><td>115/07/09</td><td>0</td><td>0</td><td>0</td><td>25000000000</td><td>115/02/10</td><td>15:00</td><td>新台幣 10.0000元</td></tr>"
+            "<tr><td>3000</td><td>增資股</td><td>114年</td><td>115/12/30</td><td>1.0</td><td>0</td><td>115/12/30</td><td>2.0</td><td>0</td><td>0</td><td>115/12/30</td><td>116/01/20</td><td>5000000</td><td>10.0</td><td>50.0</td><td>50000000</td><td>115/12/01</td><td>15:00</td><td>新台幣 10.0000元</td></tr>"
+            "</table>"
+        )
+        divs, spos = fc.parse_t108sb27_html(html, 115)
+        self.assertEqual(len(divs), 2)
+        self.assertEqual(len(spos), 1)
+        self.assertEqual(spos[0]["price"], 50.0)
+        # stock_div * par_val (par=1.0 -> 0.5*1.0 = 0.5, NOT 5.0)
+        dsum = bf.build_dividends_summary("4763", 1.0, {}, {}, {"4763": {2025: [2.0, 0.5], 2026: [3.0, 0.0]}}, {2024: 5.0, 2025: 6.0})
+        self.assertEqual(dsum["y5"][0][1], 3.0)
+        self.assertAlmostEqual(dsum["y5"][1][2], 0.5, places=2)
+
+    def test_parse_tpex_cb_fake_200_html_guard_and_dilution(self) -> None:
+        self.assertEqual(fc.parse_tpex_cb_issuance("<html>404</html>"), [])
+        self.assertEqual(fc.parse_tpex_cb_daily_csv("<html><body>Not found</body></html>"), ("", {}))
+        csv_ok = "TITLE,CB\nDATADATE,115年12月24日\nHEADER,代號\nBODY,89965,高力五,0,121.50,0,0,0,0,0,0,0,120.0,119.0\n"
+        dd, pmap = fc.parse_tpex_cb_daily_csv(csv_ok)
+        self.assertEqual(dd, "2026-12-24")
+        self.assertEqual(pmap["89965"], 121.5)
+
+        cbs = {"8996": [{"bond_code": "89965", "out_yi": 10.0, "conv_px": 500.0, "cb_px": 121.5, "conv_start": "2026-06-01"}]}
+        spos = {"8996": [{"source": "publicForm", "allot_date": "2027-01-05", "price": 450.0, "shares": 1000000, "amount_yi": 4.5}]}
+        dil = bf.evaluate_dilution("8996", 600.0, 200.0, "2026-12-24", cbs, spos)
+        self.assertEqual(dil["cbh"], 1)  # dil=5% >=3% and cb_px=121.5 >=115
+        self.assertEqual(dil["sph"], 1)
+        self.assertEqual(dil["spo"][0]["days"], 12)
+
+    def test_compute_ref_price_band_four_guardrails(self) -> None:
+        base_river = {"mode": "PE", "hist_weeks": 100, "cur": 20.0, "ttm_rev_k": 5_000_000, "bands": {"PE": {"p25": 15.0, "p50": 20.0, "p75": 25.0, "p90": 30.0}}}
+        # 1. 掛牌 < 26 週 → None
+        self.assertIsNone(bf.compute_ref_price_band({**base_river, "hist_weeks": 12}, 200.0, {"ttm_eps": 10.0}, "24"))
+        # 2. PE 模式 eps_eq10 < 0.5 → None
+        self.assertIsNone(bf.compute_ref_price_band(base_river, 20.0, {"ttm_eps": 0.3}, "24", par_val=10.0))
+        # 3. 研發型生技 PB 警語
+        pb_bio = {"mode": "PB", "hist_weeks": 80, "cur": 3.0, "ttm_rev_k": 50_000, "bands": {"PB": {"p25": 2.0, "p50": 3.0, "p75": 4.0, "p90": 5.0}}}
+        self.assertIn("研發型生技", bf.compute_ref_price_band(pb_bio, 30.0, {"bvps": 10.0}, "22")["w"])
+        # 4. p90/p25 > 4.0 或 ptl → 歷史估值中樞切換警語
+        wide = {**base_river, "bands": {"PE": {"p25": 10.0, "p50": 20.0, "p75": 35.0, "p90": 45.0}}}
+        self.assertIn("劇烈切換", bf.compute_ref_price_band(wide, 200.0, {"ttm_eps": 10.0}, "24")["w"])
+
+    def test_compute_seasonality_median_and_cny(self) -> None:
+        revs = {
+            "2023-11": [100_000, -8.0, 5.0, 0, 0, ""],
+            "2024-11": [110_000, -10.0, 10.0, 0, 0, ""],
+            "2025-11": [120_000, -6.0, 9.0, 0, 0, ""],
+            "2026-11": [150_000, 12.0, 25.0, 0, 0, ""],
+        }
+        s = bf.compute_seasonality(revs, "24")
+        self.assertEqual(s["s"], 1)
+        self.assertIn("淡季不淡", s["tag"])
+        self.assertEqual(s["med"], -8.0)
+        # 營建業 14 不適用
+        self.assertEqual(bf.compute_seasonality(revs, "14")["s"], 0)
+        # 1 月標記春節移位 cny=1
+        revs_jan = {f"{y}-01": [100_000, 5.0, 10.0, 0, 0, ""] for y in (2023, 2024, 2025, 2026)}
+        self.assertEqual(bf.compute_seasonality(revs_jan, "24")["cny"], 1)
+
+    def test_macro_pulse_loader_matches_real_v2_schema(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            pd = Path(td)
+            (pd / "data" / "api").mkdir(parents=True)
+            (pd / "data" / "api" / "market_pulse_api.json").write_text(json.dumps({
+                "trade_date": "2026-12-24", "temperature": 65.7, "stage_label": "🔥 主升", "lab_regime_zh": "空頭",
+                "sentiment": {"lu": 46, "ld": 6}, "breadth": {"pct_ma20": 48.4},
+            }), encoding="utf-8")
+            (pd / "data" / "pulse_summary.json").write_text(json.dumps({
+                "trade_date": "2026-12-24",
+                "subthemes": [{"id": "th_thermal", "short5": {"quad": "leading"}, "swing20": {"quad": "improving"}, "chip_tag_label": "籌碼共振"}],
+                "vip": {"dump_watchlist": [{"code": "8996", "dt_pure_net_yi": 2.4, "dt_pure_share_pct": 18.0, "risk_label": "💣 純隔日沖孤軍"}]},
+            }), encoding="utf-8")
+            pb, subs, s2sub, dtw, pdate = bf.load_macro_pulse_data(pd)
+            self.assertEqual(pdate, "2026-12-24")
+            self.assertEqual(pb["sc"], 65.7)
+            self.assertEqual(pb["lu"], 46)
+            self.assertEqual(subs["th_thermal"]["s5"], "leading")
+            self.assertIn("th_thermal", s2sub["8996"])
+            self.assertEqual(dtw["8996"]["net"], 2.4)
+
+    def test_api_v2_bitfield_encoding(self) -> None:
+        # db=3 (stuffing), cb=1 (4), spo=1 (8), seps=1 (16), seas=2 (128)
+        fl = 3 | 4 | 8 | (1 << 4) | (2 << 6)
+        self.assertEqual(fl & 3, 3)
+        self.assertTrue(bool(fl & 4))
+        self.assertTrue(bool(fl & 8))
+        self.assertEqual((fl >> 4) & 3, 1)
+        self.assertEqual((fl >> 6) & 3, 2)
 
 
 if __name__ == "__main__":

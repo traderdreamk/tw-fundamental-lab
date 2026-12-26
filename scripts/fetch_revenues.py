@@ -1,4 +1,4 @@
-"""抓取台股歷史多月營收與官方白話備註（t21sc03 為主，OpenAPI t187ap05 為最新單月補漏）。"""
+"""抓取台股歷史多月營收與官方白話備註（v2.0：t21sc03 為主，OpenAPI t187ap05 為最新單月補漏）。"""
 
 from __future__ import annotations
 

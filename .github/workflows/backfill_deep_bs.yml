@@ -1,0 +1,113 @@
+name: 分批補齊活躍股深度存貨/合約負債/CapEx（自動煞車）
+
+on:
+  schedule:
+    # 每 6 小時自動補抓一批活躍動能股（t164sb03/05），當季補滿後自動煞車不 commit
+    - cron: '35 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: '單輪最長抓取分鐘數（預設 10 分鐘）'
+        required: false
+        type: string
+        default: '10'
+
+concurrency:
+  group: tw-fund-data-lock
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  backfill-deep-bs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 取得本專案最新程式碼
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 淺抓姊妹站 tw-backtest-lab（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-backtest-lab
+          ref: main
+          fetch-depth: 1
+          path: _ext/lab
+
+      - name: 淺抓姊妹站 tw-stock-screener（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-stock-screener
+          ref: main
+          fetch-depth: 1
+          path: _ext/screener
+
+      - name: 淺抓姊妹站 tw-macro-pulse（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-macro-pulse
+          ref: main
+          fetch-depth: 1
+          path: _ext/pulse
+
+      - name: 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安裝 Python 相依套件
+        run: pip install -r requirements.txt
+
+      - name: 單執行緒禮貌間隔補抓 ajax_t164sb03 / ajax_t164sb05
+        run: python scripts/backfill_deep_bs.py --max-minutes "${{ inputs.max_minutes || '10' }}" --lab-dir _ext/lab --screener-dir _ext/screener
+
+      - name: 僅於深度快取有新增時重建 307 桶、驗收體積並推送
+        run: |
+          if git diff --quiet data/raw/deep_bs_cache.json.gz && git ls-files --others --exclude-standard data/raw/deep_bs_cache.json.gz | grep -q . ; then
+            echo "偵測到新增 deep_bs_cache.json.gz"
+          elif git diff --quiet data/raw/deep_bs_cache.json.gz; then
+            echo "當季活躍動能股池已補滿或本輪無新增，自動煞車不重建不 commit"
+            exit 0
+          fi
+          python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --pulse-dir _ext/pulse --update-buckets always
+          python -c "
+          import glob, json, os
+          def check(path, limit):
+              sz = os.path.getsize(path)
+              assert sz < limit, f'{path} too large: {sz} >= {limit}'
+              obj = json.load(open(path, encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+              return sz, obj
+          s_idx, idx = check('data/fundamental_index.json', 450*1024)
+          s_api, _ = check('data/api/fundamental_api.json', 50*1024)
+          s_alt, _ = check('data/alerts_feed.json', 120*1024)
+          buckets = sorted(glob.glob('data/buckets/*.json'))
+          assert len(buckets) == 307, f'Expected 307 buckets, got {len(buckets)}'
+          max_b = max((check(p, 120*1024)[0] for p in buckets), default=0)
+          stale = (idx.get('freshness') or {}).get('stale') or []
+          dbs_cnt = (idx.get('stats') or {}).get('deep_bs_cnt', 0)
+          summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary_path:
+              with open(summary_path, 'a', encoding='utf-8') as f:
+                  f.write(f'### tw-fundamental-lab v2.0 深度存貨/合約負債/CapEx 補齊\n')
+                  f.write(f'- deep_bs_cnt: {dbs_cnt} | buckets: {len(buckets)} max={max_b/1024:.1f} KB (<120)\n')
+                  if stale:
+                      stale_txt = '、'.join(stale); f.write(f'- ⚠️ 上游資料落後超過 4 天：{stale_txt}\n')
+          print(f'JSON checks OK: dbs={dbs_cnt}, index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B')
+          "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "無最終輸出差異"
+          else
+            git commit -m "data: 分批補齊活躍動能股存貨/合約負債/CapEx 深度明細"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main
+              git push && exit 0
+              sleep 4
+            done
+            exit 1
+          fi

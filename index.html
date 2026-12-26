@@ -26,7 +26,7 @@
       if (meta) meta.setAttribute('content', mode === 'light' ? 'light' : 'dark');
     })();
   </script>
-  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v1.1｜tw-fundamental-lab</title>
+  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v2.0｜tw-fundamental-lab</title>
   <meta name="theme-color" content="#050914" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -78,7 +78,6 @@
       overflow-x: clip;
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    /* 台股紅漲綠跌 */
     .tw-up { color: #e11d48; }
     .dark .tw-up { color: #fb7185; }
     .tw-down { color: #059669; }
@@ -111,13 +110,13 @@
       backdrop-filter: blur(5px);
     }
     dialog:not([open]) { display: none; }
-    #stockModal[open] {
+    #stockModal[open], #compareModal[open] {
       display: flex;
       flex-direction: column;
       overflow: hidden;
     }
     @media (max-width: 639px) {
-      #stockModal[open] {
+      #stockModal[open], #compareModal[open] {
         width: 100vw;
         max-width: 100vw;
         height: 100vh;
@@ -132,8 +131,8 @@
       }
     }
     @media (min-width: 640px) {
-      #stockModal[open] {
-        width: min(1040px, 95vw);
+      #stockModal[open], #compareModal[open] {
+        width: min(1080px, 95vw);
         max-width: 95vw;
         max-height: 92vh;
         max-height: 92dvh;
@@ -161,13 +160,13 @@
       z-index: 2;
       background-color: var(--surface-card);
     }
-    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
-      outline: 2px solid rgba(14, 165, 233, 0.7);
-      outline-offset: 2px;
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, tr[tabindex]:focus-visible {
+      outline: 2px solid rgba(14, 165, 233, 0.75);
+      outline-offset: -1px;
     }
   </style>
 </head>
-<body class="min-h-screen antialiased transition-colors duration-200">
+<body class="min-h-screen antialiased transition-colors duration-200 pb-16 sm:pb-6">
 
   <!-- 頂部 4 站統一生態切換列 ＋ 標題列 -->
   <header class="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md">
@@ -211,13 +210,16 @@
         <div class="min-w-0">
           <h1 class="text-sm sm:text-base font-bold tracking-tight truncate">
             台股飆股 30 秒白話基本面
-            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v1.1</span>
+            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v2.0</span>
           </h1>
-          <p id="headerMetaText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">漲停後點進來 · 免算 PE 估值溫度計 · 真業績 vs 空氣局 · 4 盞財報排雷燈</p>
+          <p id="headerMetaText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">存貨vs合約負債 · 淡旺季 · 免算 PE 參考價 · CB/現增排雷 · 並排 PK</p>
         </div>
       </div>
-      <div id="demoBanner" class="hidden text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-        目前為離線示範快照（請透過網站或本地 HTTP 伺服器開啟以載入全市場即時資料）
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div id="pulseBanner" class="hidden text-[11px] font-medium px-2.5 py-1 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25 whitespace-nowrap"></div>
+        <div id="demoBanner" class="hidden text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+          目前為離線示範快照（請透過網站或本地 HTTP 伺服器開啟以載入全市場即時資料）
+        </div>
       </div>
     </div>
   </header>
@@ -231,7 +233,8 @@
           <label for="stockSearchInput" class="sr-only">搜尋台股代號或名稱</label>
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           <input id="stockSearchInput" type="search" autocomplete="off"
-                 placeholder="輸入代號或股名秒開 30 秒體檢卡（例：2330、台積電、6588、4763）"
+                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchDropdown"
+                 placeholder="輸入代號或股名秒開 30 秒體檢卡（例：2330、3661、8996、6274）"
                  class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700 text-sm focus:border-sky-500 transition" />
           <div id="searchDropdown" role="listbox"
                class="hidden absolute left-0 right-0 mt-1.5 max-h-72 overflow-y-auto scroll-thin rounded-xl fund-card z-40 divide-y divide-slate-200/60 dark:divide-slate-800/80"></div>
@@ -239,10 +242,10 @@
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
           <span class="text-slate-500 dark:text-slate-400 mr-0.5">代表股秒測：</span>
           <button type="button" data-quick-code="2330" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">2330 台積電</button>
-          <button type="button" data-quick-code="2881" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">2881 富邦金</button>
-          <button type="button" data-quick-code="6446" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">6446 藥華藥</button>
-          <button type="button" data-quick-code="6588" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">6588 東典光電</button>
-          <button type="button" data-quick-code="4763" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">4763 材料*-KY</button>
+          <button type="button" data-quick-code="3661" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">3661 世芯</button>
+          <button type="button" data-quick-code="8996" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">8996 高力</button>
+          <button type="button" data-quick-code="3017" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">3017 奇鋐</button>
+          <button type="button" data-quick-code="6870" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 font-mono transition">6870 騰雲</button>
         </div>
       </div>
 
@@ -264,11 +267,11 @@
           <div id="kpiAir" class="text-lg font-bold font-mono tabular-nums text-slate-600 dark:text-slate-300 mt-0.5">—</div>
         </div>
         <div class="rounded-xl p-2.5 bg-sky-500/10 border border-sky-500/25">
-          <div class="text-[11px] text-sky-700 dark:text-sky-300">⚡ 自結 EPS 速報</div>
-          <div id="kpiSelfEps" class="text-lg font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400 mt-0.5">—</div>
+          <div class="text-[11px] text-sky-700 dark:text-sky-300">📦 深度接單/存貨</div>
+          <div id="kpiDeepBs" class="text-lg font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400 mt-0.5">—</div>
         </div>
         <div class="rounded-xl p-2.5 bg-purple-500/10 border border-purple-500/25">
-          <div class="text-[11px] text-purple-700 dark:text-purple-300">💣 高設質/賣股</div>
+          <div class="text-[11px] text-purple-700 dark:text-purple-300">💣 CB/現增/設質</div>
           <div id="kpiRisks" class="text-lg font-bold font-mono tabular-nums text-purple-600 dark:text-purple-400 mt-0.5">—</div>
         </div>
       </div>
@@ -285,10 +288,20 @@
           <button type="button" role="tab" data-tab="rev_high" aria-selected="false" class="tab-btn px-3 py-1.5 rounded-xl font-semibold transition">🚀 營收創高＋官方備註</button>
           <button type="button" role="tab" data-tab="self_eps" aria-selected="false" class="tab-btn px-3 py-1.5 rounded-xl font-semibold transition">⚡ 注意股自結 EPS</button>
           <button type="button" role="tab" data-tab="conferences" aria-selected="false" class="tab-btn px-3 py-1.5 rounded-xl font-semibold transition">🎤 近期法說會＋PDF</button>
-          <button type="button" role="tab" data-tab="risks" aria-selected="false" class="tab-btn px-3 py-1.5 rounded-xl font-semibold transition">💣 內部人賣股＆高設質</button>
+          <button type="button" role="tab" data-tab="risks" aria-selected="false" class="tab-btn px-3 py-1.5 rounded-xl font-semibold transition">💣 排雷牆（賣股/CB/現增）</button>
         </div>
 
         <div class="flex flex-wrap items-center gap-2 text-xs">
+          <input id="tableFilterInput" type="search" placeholder="篩選清單關鍵字…"
+                 class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 flex-1 min-w-[140px] max-w-[240px]" />
+          <button id="mobileFilterToggleBtn" type="button" aria-expanded="false" aria-controls="advancedFiltersWrap"
+                  class="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 font-medium">
+            🎛️ 篩選與排序
+          </button>
+          <span id="tableCountBadge" class="ml-auto text-[11px] font-mono text-slate-500 dark:text-slate-400"></span>
+        </div>
+
+        <div id="advancedFiltersWrap" class="hidden sm:flex flex-wrap items-center gap-2 text-xs">
           <select id="filterIndustry" aria-label="篩選官方產業"
                   class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 max-w-[180px]">
             <option value="">全部產業</option>
@@ -318,9 +331,6 @@
             <input id="filterExcludeRed" type="checkbox" class="rounded accent-emerald-500" />
             <span>🛡️ 排除紅燈排雷</span>
           </label>
-          <input id="tableFilterInput" type="search" placeholder="篩選清單關鍵字…"
-                 class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 flex-1 min-w-[140px] max-w-[240px]" />
-          <span id="tableCountBadge" class="ml-auto text-[11px] font-mono text-slate-500 dark:text-slate-400"></span>
         </div>
       </div>
 
@@ -332,16 +342,28 @@
     <footer class="text-center text-[11px] text-slate-500 dark:text-slate-400 py-4 space-y-1">
       <p>資料來源：證交所 TWSE、櫃買中心 TPEx、公開資訊觀測站 MOPS（純免費公開資料，非即時報價，僅供個人研究參考，不構成投資建議）。</p>
       <p id="footerDataStamp" class="font-mono"></p>
+      <p id="freshnessWarn" class="hidden text-amber-600 dark:text-amber-400 font-medium"></p>
     </footer>
   </main>
 
-  <!-- 個股「30 秒白話體檢詳情」原生 Dialog（v1.1 手機 100dvh 全可視螢幕安全抽屜） -->
+  <!-- 浮動並排 PK 比較條（勾選 1–4 檔時出現） -->
+  <div id="compareBar" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-full bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-2xl border border-slate-700/60 dark:border-slate-300 flex items-center gap-2.5 text-xs font-semibold whitespace-nowrap">
+    <span id="compareBarLabel">已選 0 檔</span>
+    <button id="openCompareBtn" type="button" class="px-3 py-1 rounded-full bg-sky-500 hover:bg-sky-400 text-white font-bold transition">⚔️ 開始 PK</button>
+    <button id="clearCompareBtn" type="button" class="px-2 py-1 rounded-full bg-white/15 dark:bg-slate-900/10 hover:bg-white/25 transition">清除</button>
+  </div>
+
+  <!-- 個股「30 秒白話體檢詳情」原生 Dialog（v2.0 手機 100dvh 全可視螢幕安全抽屜） -->
   <dialog id="stockModal" class="p-0 shadow-2xl">
     <div id="modalHeaderBar" class="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
       <div id="modalHeaderTitle" class="min-w-0 flex items-center gap-1.5 truncate">
         <span class="font-bold text-base truncate">載入中…</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
+        <button id="toggleCompareFromModalBtn" type="button"
+                class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-xs font-semibold transition whitespace-nowrap">
+          ＋比較
+        </button>
         <button id="copyAiPromptBtn" type="button"
                 class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-sm transition whitespace-nowrap">
           🤖 <span class="sm:hidden">AI</span><span class="hidden sm:inline">一鍵複製 AI 研報</span>
@@ -361,12 +383,31 @@
     </div>
   </dialog>
 
+  <!-- 2–4 檔「並排基本面 PK 比較器」原生 Dialog（與個股 Modal 共用 100dvh 手機防切頂 Flex 佈局） -->
+  <dialog id="compareModal" class="p-0 shadow-2xl">
+    <div id="compareHeaderBar" class="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+      <div class="min-w-0 flex items-center gap-2 truncate">
+        <span class="font-bold text-base truncate">⚔️ 基本面並排 PK 比較卡</span>
+        <span id="compareHeaderCount" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300 shrink-0">0 檔</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="copyCompareLinkBtn" type="button" class="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium whitespace-nowrap">🔗 複製連結</button>
+        <button id="closeCompareModalBtn" type="button" aria-label="關閉比較視窗" class="p-1.5 rounded-lg hover:bg-slate-200/80 dark:hover:bg-slate-800 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+    <div id="compareModalBody" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-5 scroll-thin">
+      <div class="py-12 text-center text-sm text-slate-400">載入並排比較資料中…</div>
+    </div>
+  </dialog>
+
   <!-- 頁內 Toast 提示（禁 alert/confirm/prompt） -->
   <div id="toastBox" role="status" aria-live="polite"
-       class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-xl opacity-0 transition-opacity duration-200">
+       class="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-xl opacity-0 transition-opacity duration-200">
   </div>
 
-  <script src="assets/demo_bundle.js"></script>
-  <script src="assets/app.js"></script>
+  <script src="assets/demo_bundle.js?v=2.0"></script>
+  <script src="assets/app.js?v=2.0"></script>
 </body>
 </html>

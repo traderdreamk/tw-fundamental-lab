@@ -128,22 +128,28 @@ test("14. safeHttpUrl blocks javascript:/data: and allows https:/http:", () => {
   assert.equal(EX.safeHttpUrl("https://mopsov.twse.com.tw/nas/STR/6588.pdf"), "https://mopsov.twse.com.tw/nas/STR/6588.pdf");
 });
 
-test("15. parseUrlParams extracts valid 4-digit stock code and tab", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=2330&tab=rev_high"))), { code: "2330", tab: "rev_high" });
-  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=6588"))), { code: "6588", tab: "strong" });
+test("15. parseUrlParams extracts valid 4-digit stock code, tab, and compare", () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=2330&tab=rev_high"))), { code: "2330", tab: "rev_high", compare: [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=6588"))), { code: "6588", tab: "strong", compare: [] });
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(EX.parseUrlParams("?compare=3017,3324,3653,8996,2330,0050,9103"))),
+    { code: "", tab: "strong", compare: ["3017", "3324", "3653", "8996"] },
+  );
 });
 
-test("16. parseUrlParams rejects XSS payloads, ETFs, and invalid tabs", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=<script>&tab=evil"))), { code: "", tab: "strong" });
-  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=0050&tab=risks"))), { code: "", tab: "risks" });
-  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=2330%22onerror=1"))), { code: "", tab: "strong" });
+test("16. parseUrlParams rejects XSS payloads, ETFs, TDRs, and invalid tabs", () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=<script>&tab=evil"))), { code: "", tab: "strong", compare: [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=0050&tab=risks"))), { code: "", tab: "risks", compare: [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=9103&tab=strong"))), { code: "", tab: "strong", compare: [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(EX.parseUrlParams("?code=2330%22onerror=1"))), { code: "", tab: "strong", compare: [] });
 });
 
-test("17. bucketPathForCode maps codes deterministically to 000..199", () => {
-  assert.equal(EX.bucketPathForCode("2330"), "./data/buckets/130.json");
-  assert.equal(EX.bucketPathForCode("2881"), "./data/buckets/081.json");
-  assert.equal(EX.bucketPathForCode("6446"), "./data/buckets/046.json");
-  assert.equal(EX.bucketPathForCode("4763"), "./data/buckets/163.json");
+test("17. bucketPathForCode maps codes deterministically with dynamic num_buckets (default 307)", () => {
+  assert.equal(EX.DEFAULT_NUM_BUCKETS, 307);
+  assert.equal(EX.bucketPathForCode("2330"), `./data/buckets/${String(2330 % 307).padStart(3, "0")}.json`);
+  assert.equal(EX.bucketPathForCode("2881"), `./data/buckets/${String(2881 % 307).padStart(3, "0")}.json`);
+  assert.equal(EX.bucketPathForCode("2330", 200), "./data/buckets/130.json");
+  assert.equal(EX.bucketPathForCode("4763", 200), "./data/buckets/163.json");
 });
 
 test("18. formatValuationZone maps all 4 color bands and null short-history", () => {
@@ -163,12 +169,11 @@ test("19. decodeIndexRows converts columnar array into map and array", () => {
 
 test("20. buildPersonalEcoSummary combines holdings and watchlist without double counting", () => {
   const { byCode } = EX.decodeIndexRows(DEMO.index);
-  const sum = EX.buildPersonalEcoSummary(byCode, ["2330", "4174", "9999"], [{ code: "2330", shares: 100 }, { code: "6588", shares: 1000 }]);
+  const sum = EX.buildPersonalEcoSummary(byCode, ["2330", "8996", "9999"], [{ code: "2330", shares: 100 }, { code: "6588", shares: 1000 }]);
   assert.equal(sum.totalMatched, 3); // 2330 deduped, 9999 ignored
-  assert.equal(sum.strong, 1);
+  assert.equal(sum.strong, 2);
   assert.equal(sum.turn, 1);
-  assert.equal(sum.air, 1);
-  assert.equal(sum.riskWarn, 1); // 4174
+  assert.equal(sum.riskWarn, 1); // 8996 has dl=1 (CB hot)
 });
 
 test("21. buildPersonalEcoSummary handles empty or corrupted inputs gracefully", () => {
@@ -178,27 +183,36 @@ test("21. buildPersonalEcoSummary handles empty or corrupted inputs gracefully",
   assert.deepEqual(JSON.parse(JSON.stringify(sum.riskItems)), []);
 });
 
-test("22. buildAiReportPrompt includes all required sections for 2330", () => {
+test("22. buildAiReportPrompt includes all v2.0 sections for 2330", () => {
   const prompt = EX.buildAiReportPrompt(DEMO.details["2330"]);
   assert.ok(prompt.includes("2330 台積電"));
   assert.ok(prompt.includes("估值溫度計"));
+  assert.ok(prompt.includes("歷史倍數參考價區間"));
+  assert.ok(prompt.includes("4年同月淡旺季"));
   assert.ok(prompt.includes("近 6 個月營收"));
   assert.ok(prompt.includes("近 8 季單季還原財報"));
   assert.ok(prompt.includes("四盞白話排雷燈"));
-  assert.ok(prompt.includes("300 字"));
+  assert.ok(prompt.includes("320 字"));
 });
 
-test("23. buildAiReportPrompt marks flexible par value and self-reported EPS when present", () => {
-  const sample = structuredClone(DEMO.details["4763"]);
-  sample.se = [{ date: "2026-12-24", period: "115年11月", rev_m: 1127, eps: 0.42, eps_yoy: 40, par_note: "面額1元" }];
+test("23. buildAiReportPrompt includes flexible par, self-EPS, dbs, dil, and dtw", () => {
+  const sample = structuredClone(DEMO.details["8996"]);
+  sample.fx = 1;
+  sample.par_l = "1元";
+  sample.se = [{ date: "2026-12-24", period: "115年11月", span_label: "雙月累計", rev_m: 1127, eps: 0.42, est_q_eps: 0.63, eps_yoy: 40, surprise_tag: "🔥 優於上季節奏" }];
   const prompt = EX.buildAiReportPrompt(sample);
   assert.ok(prompt.includes("彈性面額非10元"));
-  assert.ok(prompt.includes("注意股單月自結 EPS 速報"));
+  assert.ok(prompt.includes("存貨 vs 合約負債深度體檢"));
+  assert.ok(prompt.includes("流通可轉債 CB"));
+  assert.ok(prompt.includes("明日 09:00 純隔日沖高危名單"));
+  assert.ok(prompt.includes("雙月累計"));
   assert.ok(prompt.includes("0.42 元"));
 });
 
-test("24. demo_bundle.js contains all 9 representative stocks with valid detail shapes", () => {
-  for (const code of ["2330", "2881", "6446", "4174", "6588", "6865", "4763", "3661", "5314"]) {
+test("24. demo_bundle.js contains v2.0 representative stocks with valid detail shapes", () => {
+  assert.equal(DEMO.index.schema_version, 2);
+  assert.equal(DEMO.index.num_buckets, 307);
+  for (const code of ["2330", "3661", "8996", "3017", "6870", "2881", "6446", "6588", "4763"]) {
     assert.ok(DEMO.details[code], `Missing demo detail ${code}`);
     assert.ok(DEMO.details[code].val?.mode);
     assert.ok(DEMO.details[code].rk?.cash);
@@ -216,41 +230,48 @@ test("26. Taiwan color convention uses rose/red for up and emerald/green for dow
   assert.match(html, /\.tw-down\s*\{\s*color:\s*#059669/);
 });
 
-// --- v1.1 手機介面根治、排序篩選、圖表封頂測試 ---
+// --- v1.1 & v2.0 手機介面、比較器、排序篩選、無障礙測試 ---
 
-test("27. Mobile modal uses 100dvh flex drawer CSS with zero legacy vh calc clipping", () => {
-  assert.match(html, /#stockModal\[open\]\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
+test("27. Mobile stockModal & compareModal use 100dvh flex drawer CSS", () => {
+  assert.match(html, /#stockModal\[open\],\s*#compareModal\[open\]\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
   assert.match(html, /height:\s*100dvh;/);
   assert.match(html, /max-height:\s*100dvh;/);
   assert.match(html, /safe-area-inset-top/);
   assert.doesNotMatch(html, /max-h-\[92vh\]/);
   assert.doesNotMatch(html, /calc\(92vh-60px\)/);
   assert.match(html, /id="modalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
+  assert.match(html, /id="compareModalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
 });
 
-test("28. #modalScreenerLink is visible on mobile (no hidden class) and v1.1 controls exist", () => {
+test("28. v2.0 controls, version tags, and ?v=2.0 cache busting exist", () => {
   const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
   assert.ok(linkMatch, "Missing #modalScreenerLink");
   assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
   assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
   assert.ok(html.includes('id="filterStrongRs"'));
   assert.ok(html.includes('id="sortSelect"'));
-  assert.ok(html.includes("v1.1"));
-  assert.equal(manifest.name.includes("v1.1"), true);
+  assert.ok(html.includes("v2.0"));
+  assert.ok(html.includes("assets/demo_bundle.js?v=2.0"));
+  assert.ok(html.includes("assets/app.js?v=2.0"));
+  assert.equal(manifest.name.includes("v2.0"), true);
 });
 
-test("29. Sticky first column class present in CSS and all 5 table builders", () => {
+test("29. Sticky first column class present in CSS and all tables", () => {
   assert.match(html, /\.table-sticky td\.col-sticky-first[\s\S]*left:\s*0;/);
   const hits = (appJs.match(/col-sticky-first/g) || []).length;
-  assert.ok(hits >= 12, `Expected >=12 sticky column markers across 5 tabs, got ${hits}`);
+  assert.ok(hits >= 16, `Expected >=16 sticky column markers across tabs + compareModal, got ${hits}`);
 });
 
-test("30. computeCompositeScore caps extreme YoY at +150% and penalizes red flags", () => {
-  const steadyHighRs = { rs: 92, y3: 85, ry: 90, hi: 47, rd: 1, vd: 1, bm: 0 };
-  const extremeOutlierLowRs = { rs: 35, y3: 8000, ry: 21143, hi: 47, rd: 0, vd: 1, bm: 0 };
-  const redFlagStock = { rs: 92, y3: 85, ry: 90, hi: 47, rd: 1, vd: 1, bm: 4 };
+test("30. computeCompositeScore caps extreme YoY, rewards bull deep_bs, and extra-penalizes pledge/sell", () => {
+  const steadyHighRs = { rs: 92, y3: 85, ry: 90, hi: 47, rd: 1, vd: 1, bm: 0, db: 0 };
+  const bullOrderStock = { ...steadyHighRs, db: 1 };
+  const stuffingStock = { ...steadyHighRs, db: 3 };
+  const extremeOutlierLowRs = { rs: 35, y3: 8000, ry: 21143, hi: 47, rd: 0, vd: 1, bm: 0, db: 0 };
+  const pledgeRedStock = { ...steadyHighRs, bm: 4 }; // 18 + 10 extra penalty
   assert.ok(EX.computeCompositeScore(steadyHighRs) > EX.computeCompositeScore(extremeOutlierLowRs));
-  assert.equal(EX.computeCompositeScore(steadyHighRs) - EX.computeCompositeScore(redFlagStock), 18);
+  assert.equal(+(EX.computeCompositeScore(bullOrderStock) - EX.computeCompositeScore(steadyHighRs)).toFixed(2), 8);
+  assert.equal(+(EX.computeCompositeScore(steadyHighRs) - EX.computeCompositeScore(stuffingStock)).toFixed(2), 12);
+  assert.equal(+(EX.computeCompositeScore(steadyHighRs) - EX.computeCompositeScore(pledgeRedStock)).toFixed(2), 28);
 });
 
 test("31. sortStockRows supports composite, rs, yoy, and cheap modes", () => {
@@ -263,10 +284,7 @@ test("31. sortStockRows supports composite, rs, yoy, and cheap modes", () => {
   assert.equal(EX.sortStockRows(sample, "composite")[0].c, "B");
   assert.equal(EX.sortStockRows(sample, "rs")[0].c, "B");
   assert.equal(EX.sortStockRows(sample, "yoy")[0].c, "C");
-  assert.deepEqual(
-    EX.sortStockRows(sample, "cheap").map((x) => x.c),
-    ["C", "B", "A", "D"],
-  );
+  assert.deepEqual(EX.sortStockRows(sample, "cheap").map((x) => x.c), ["C", "B", "A", "D"]);
 });
 
 test("32. clampSeriesForPlot clamps extreme YoY/margins while preserving raw tooltip values", () => {
@@ -281,11 +299,102 @@ test("32. clampSeriesForPlot clamps extreme YoY/margins while preserving raw too
   assert.equal(resMargin.clampedCount, 2);
 });
 
-test("33. app.js includes river empty-state guidance and latest-point highlight", () => {
+test("33. app.js includes empty states for rev/fin/river charts and -100%～+300% clamp label", () => {
   assert.ok(appJs.includes("riverEmptyState"));
+  assert.ok(appJs.includes("revEmptyState"));
+  assert.ok(appJs.includes("finEmptyState"));
   assert.ok(appJs.includes("本股近 4 季虧損或無有效本益比資料"));
   assert.ok(appJs.includes("i === lastIdx ? 5 : 0"));
-  assert.ok(appJs.includes("YoY 線封頂 ±300%（滑過看原值）"));
+  assert.ok(appJs.includes("YoY 線封頂 -100%～+300%（滑過看原值）"));
   assert.ok(appJs.includes("三率封頂 ±100%（滑過看原值）"));
 });
+
+test("34. decodeApiFlags decodes packed v2.0 8-bit integer accurately", () => {
+  const fl = 3 | 4 | 8 | (1 << 4) | (2 << 6);
+  const dec = EX.decodeApiFlags(fl);
+  assert.equal(dec.db, 3);
+  assert.equal(dec.cb, true);
+  assert.equal(dec.spo, true);
+  assert.equal(dec.seps, 1);
+  assert.equal(dec.seas, 2);
+  const zero = EX.decodeApiFlags(0);
+  assert.equal(zero.db, 0);
+  assert.equal(zero.cb, false);
+  assert.equal(zero.spo, false);
+  assert.equal(zero.seps, 0);
+  assert.equal(zero.seas, 0);
+});
+
+test("35. formatSeasonalityBadge formats positive/negative/neutral deviations", () => {
+  const hi = EX.formatSeasonalityBadge({ s: 1, tag: "🔥 淡季不淡", d: 18.4 });
+  assert.ok(hi.text.includes("淡季不淡"));
+  assert.ok(hi.text.includes("+18.4pp"));
+  const lo = EX.formatSeasonalityBadge({ s: 2, tag: "⚠️ 旺季不旺", d: -15.2 });
+  assert.ok(lo.text.includes("-15.2pp"));
+  assert.equal(EX.formatSeasonalityBadge(null).text, "");
+});
+
+test("36. formatRefPriceSummary formats P25/P50/P75/P90 and warnings", () => {
+  const ref = EX.formatRefPriceSummary({ m: "PE", p25: 1780, p50: 2180, p75: 2650, p90: 3100, u50: 2.8, u90: 46.2, w: "僅供輔助" });
+  assert.equal(ref.mode, "PE");
+  assert.ok(ref.cheap.includes("1,780"));
+  assert.equal(ref.mid, "2,180");
+  assert.equal(ref.warn, "僅供輔助");
+  assert.equal(EX.formatRefPriceSummary(null), null);
+});
+
+test("37. HTML includes mobile collapsible filter toggle and pulse banner", () => {
+  assert.ok(html.includes('id="mobileFilterToggleBtn"'));
+  assert.ok(html.includes('id="advancedFiltersWrap"'));
+  assert.ok(html.includes('id="pulseBanner"'));
+  assert.ok(html.includes('id="freshnessWarn"'));
+});
+
+test("38. Search input implements ARIA combobox contract", () => {
+  assert.match(html, /id="stockSearchInput"[^>]*role="combobox"/);
+  assert.match(html, /id="stockSearchInput"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="stockSearchInput"[^>]*aria-controls="searchDropdown"/);
+  assert.ok(appJs.includes('input.setAttribute("aria-expanded", "true")'));
+});
+
+test("39. Keyboard accessibility (tabindex rows, Enter/Space open, focus restore)", () => {
+  assert.ok(appJs.includes('el.setAttribute("tabindex", "0")'));
+  assert.ok(appJs.includes("restoreTriggerFocus()"));
+});
+
+test("40. History API pushState and popstate support hardware back button", () => {
+  assert.ok(appJs.includes("history.pushState"));
+  assert.ok(appJs.includes('window.addEventListener("popstate"'));
+});
+
+test("41. Side-by-side compare modal controls and group PK button exist", () => {
+  assert.ok(html.includes('id="compareBar"'));
+  assert.ok(html.includes('id="openCompareBtn"'));
+  assert.ok(html.includes('id="toggleCompareFromModalBtn"'));
+  assert.ok(html.includes('id="compareModal"'));
+  assert.ok(appJs.includes("data-compare-group"));
+  assert.ok(appJs.includes("⚔️ 並排 PK 本族群"));
+});
+
+test("42. Detail modal uses case-insensitive RRG quadrant lookup", () => {
+  assert.ok(appJs.includes('String(activeTh.s5 || "").toLowerCase()'));
+  assert.ok(appJs.includes('String(activeTh.s20 || "").toLowerCase()'));
+  assert.ok(appJs.includes("leading:"));
+  assert.ok(appJs.includes("improving:"));
+});
+
+test("43. Risks tab renders SPO allotment and hot CB tables", () => {
+  assert.ok(appJs.includes("近期現金增資撥券警報"));
+  assert.ok(appJs.includes("流通可轉債（CB）高轉換套利賣壓警戒"));
+});
+
+test("44. Ref price card displays mandatory non-target-price disclaimer", () => {
+  assert.ok(appJs.includes("依自身 4 年歷史倍數換算，非目標價亦非買賣建議"));
+});
+
+test("45. No unexpected external mutations or github.com admin links in demo_bundle.js", () => {
+  assert.doesNotMatch(demoJs, /github\.com/i);
+  assert.doesNotMatch(demoJs, /localStorage/);
+});
+
 

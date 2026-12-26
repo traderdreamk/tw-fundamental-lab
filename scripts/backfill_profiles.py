@@ -16,7 +16,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from common import (
     HttpClient,
-    atomic_write_gz_json,
+    atomic_write_gz_if_changed,
     is_common_stock_code,
     load_gz_json,
     load_json,
@@ -45,13 +45,21 @@ def build_priority_queue(
     priority_codes: list[str],
     screener_dir: Path | None,
     stale_days: int = 365,
+    today_str: str = "",
 ) -> list[str]:
-    """依優先序建立待抓清單：指定代表股 → 選股主站活躍強勢股 → 其餘普通股。"""
-    cutoff = (now_tw() - timedelta(days=stale_days)).strftime("%Y-%m-%d")
+    """依優先序建立待抓清單：指定代表股 → 選股主站活躍強勢股 → 其餘普通股（支援空值 30 天冷卻）。"""
+    ref_dt = now_tw()
+    today = today_str or ref_dt.strftime("%Y-%m-%d")
+    cutoff = (ref_dt - timedelta(days=stale_days)).strftime("%Y-%m-%d")
 
     def needs_fetch(code: str) -> bool:
         rec = existing.get(code)
-        if not rec or not rec.get("biz"):
+        if not rec:
+            return True
+        if not rec.get("biz"):
+            retry_after = str(rec.get("empty_retry_after") or "")
+            if retry_after and retry_after > today:
+                return False
             return True
         updated = str(rec.get("updated") or "")
         return bool(updated and updated < cutoff)
@@ -95,7 +103,7 @@ def build_priority_queue(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="分批補齊公司主要經營業務（ajax_t05st03）")
+    ap = argparse.ArgumentParser(description="分批補齊公司主要經營業務（ajax_t05st03，v2.0）")
     ap.add_argument("--max-minutes", type=float, default=3.0)
     ap.add_argument("--limit", type=int, default=0, help="單次最多抓幾檔（0=不限，只看時間）")
     ap.add_argument("--screener-dir", default="", help="tw-stock-screener 本地目錄（唯讀）")
@@ -127,10 +135,13 @@ def main() -> int:
     client = HttpClient(timeout=20, min_delay=args.min_delay, max_delay=args.max_delay, max_retries=2)
     t_start = time.monotonic()
     max_sec = args.max_minutes * 60.0
-    today_str = now_tw().strftime("%Y-%m-%d")
+    today_dt = now_tw()
+    today_str = today_dt.strftime("%Y-%m-%d")
+    cooldown_str = (today_dt + timedelta(days=30)).strftime("%Y-%m-%d")
     fetched = 0
     empty_cnt = 0
     err_cnt = 0
+    dirty = False
 
     for idx, code in enumerate(queue, 1):
         if time.monotonic() - t_start >= max_sec:
@@ -155,7 +166,12 @@ def main() -> int:
             if biz:
                 profiles[code] = {"biz": biz, "updated": today_str}
                 fetched += 1
+                dirty = True
             else:
+                # 確認為有效 HTML 回應但真的無「主要經營業務」時寫入 30 天冷卻，避免自動煞車失靈
+                if len(html) > 500:
+                    profiles[code] = {"biz": "", "updated": today_str, "empty_retry_after": cooldown_str}
+                    dirty = True
                 empty_cnt += 1
         except Exception as exc:
             err_cnt += 1
@@ -165,20 +181,21 @@ def main() -> int:
                 print("[biz] 連續錯誤過多，提早保存檢查點並停止")
                 break
 
-        if fetched > 0 and idx % 25 == 0:
-            atomic_write_gz_json(
+        if dirty and idx % 25 == 0:
+            atomic_write_gz_if_changed(
                 out_path,
-                {"schema_version": 1, "updated_at": now_tw_iso(), "profiles": profiles},
+                {"schema_version": 2, "updated_at": now_tw_iso(), "profiles": profiles},
             )
-            print(f"  進度 {idx}/{len(queue)}（成功={fetched}）")
+            dirty = False
+            print(f"  進度 {idx}/{len(queue)}（成功={fetched}, 空冷卻={empty_cnt}）")
 
-    if fetched > 0 or not out_path.exists():
-        gz_sz = atomic_write_gz_json(
+    if dirty or not out_path.exists():
+        _w, gz_sz = atomic_write_gz_if_changed(
             out_path,
-            {"schema_version": 1, "updated_at": now_tw_iso(), "profiles": profiles},
+            {"schema_version": 2, "updated_at": now_tw_iso(), "profiles": profiles},
         )
         print(
-            f"[biz] 完成：本次新增={fetched} 空={empty_cnt} 錯={err_cnt} "
+            f"[biz] 完成：本次新增={fetched} 空冷卻={empty_cnt} 錯={err_cnt} "
             f"累積總數={len(profiles)}/{len(meta_codes)} ({gz_sz / 1024:.1f} KB gz)"
         )
     else:

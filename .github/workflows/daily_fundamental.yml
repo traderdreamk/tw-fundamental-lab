@@ -1,4 +1,4 @@
-name: 每日盤後輕量更新（估值溫度計・自結EPS・內部人賣股）
+name: 每日盤後輕量更新（估值溫度計・自結EPS・CB/現增・內部人賣股）
 
 on:
   schedule:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force_buckets:
-        description: '強制重建全部 200 個個股分桶（平日預設不改動以節省 Git 體積）'
+        description: '強制重建全部 307 個質數分桶（平日預設僅於週五或手動指定才更新）'
         required: false
         type: boolean
         default: false
@@ -45,6 +45,14 @@ jobs:
           fetch-depth: 1
           path: _ext/screener
 
+      - name: 淺抓姊妹站 tw-macro-pulse（唯讀）
+        uses: actions/checkout@v4
+        with:
+          repository: traderdreamk/tw-macro-pulse
+          ref: main
+          fetch-depth: 1
+          path: _ext/pulse
+
       - name: 設定 Python 環境
         uses: actions/setup-python@v5
         with:
@@ -66,38 +74,74 @@ jobs:
           node --check assets/demo_bundle.js
           node --test tests/test_frontend.mjs
 
-      - name: 抓取當日官方 PE/PB、內部人轉讓與注意股自結 EPS
-        run: python scripts/fetch_corporate.py --mode daily
-
-      - name: 重建首頁索引與跨站 API（僅週五或手動指定才更新 200 分桶）
+      - name: 抓取當日官方 PE/PB、內部人轉讓、自結 EPS 與 CB/現金增資
+        id: fetch_daily
         run: |
+          python -c "
+          import hashlib, json, os
+          def sha(p):
+              return hashlib.sha256(open(p, 'rb').read()).hexdigest() if os.path.exists(p) else ''
+          prev_td = json.load(open('data/fundamental_index.json', encoding='utf-8')).get('trade_date', '') if os.path.exists('data/fundamental_index.json') else ''
+          sc_td = json.load(open('_ext/screener/data/stocks.json', encoding='utf-8')).get('trade_date', '') if os.path.exists('_ext/screener/data/stocks.json') else ''
+          print(f'PRE_TD={prev_td}')
+          print(f'SC_TD={sc_td}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write(f'prev_td={prev_td}\nsc_td={sc_td}\n')
+          "
+          python scripts/fetch_corporate.py --mode daily
+
+      - name: 休市日防空 Commit 偵測 & 重建索引與 API（週五或手動更新 307 桶）
+        id: build_step
+        run: |
+          PREV_TD="${{ steps.fetch_daily.outputs.prev_td }}"
+          SC_TD="${{ steps.fetch_daily.outputs.sc_td }}"
+          FORCE="${{ inputs.force_buckets }}"
+          if [ "$FORCE" != "true" ] && [ -n "$PREV_TD" ] && [ "$PREV_TD" = "$SC_TD" ] && git diff --quiet data/raw/; then
+            echo "台灣休市日或無新資料變更（trade_date=$SC_TD 且 data/raw 未變動），優雅跳過重建與 commit"
+            echo "### 每日盤後更新" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 台灣休市日或無新資料變更（\`trade_date=$SC_TD\`），優雅跳過重建與 commit。" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
           TW_DOW=$(TZ=Asia/Taipei date +%u)
-          if [ "${{ inputs.force_buckets }}" = "true" ] || [ "$TW_DOW" = "5" ]; then
+          if [ "$FORCE" = "true" ] || [ "$TW_DOW" = "5" ]; then
             BUCKET_MODE="always"
           else
             BUCKET_MODE="never"
           fi
           echo "台灣星期=$TW_DOW -> update-buckets=$BUCKET_MODE"
-          python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --update-buckets "$BUCKET_MODE"
+          python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --pulse-dir _ext/pulse --update-buckets "$BUCKET_MODE"
 
-      - name: 驗證輸出 JSON 體積上限與格式完整性
+      - name: 驗證輸出 JSON 體積上限（307 桶 < 120 KB）、NaN 防護與上游新鮮度
+        if: steps.build_step.outputs.skip != 'true'
         run: |
           python -c "
           import glob, json, os
           def check(path, limit):
               sz = os.path.getsize(path)
               assert sz < limit, f'{path} too large: {sz} >= {limit}'
-              json.load(open(path, encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
-              return sz
-          s_idx = check('data/fundamental_index.json', 450*1024)
-          s_api = check('data/api/fundamental_api.json', 50*1024)
-          s_alt = check('data/alerts_feed.json', 120*1024)
-          buckets = glob.glob('data/buckets/*.json')
-          max_b = max((check(p, 150*1024) for p in buckets), default=0)
-          print(f'JSON checks OK: index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B')
+              obj = json.load(open(path, encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+              return sz, obj
+          s_idx, idx = check('data/fundamental_index.json', 450*1024)
+          s_api, _ = check('data/api/fundamental_api.json', 50*1024)
+          s_alt, _ = check('data/alerts_feed.json', 120*1024)
+          buckets = sorted(glob.glob('data/buckets/*.json'))
+          assert len(buckets) == 307, f'Expected 307 buckets, got {len(buckets)}'
+          max_b = max((check(p, 120*1024)[0] for p in buckets), default=0)
+          stale = (idx.get('freshness') or {}).get('stale') or []
+          summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary_path:
+              with open(summary_path, 'a', encoding='utf-8') as f:
+                  f.write(f'### tw-fundamental-lab v2.0 每日更新摘要\n')
+                  f.write(f'- index: {s_idx/1024:.1f} KB (<450) | api: {s_api/1024:.1f} KB (<50) | alerts: {s_alt/1024:.1f} KB (<120) | buckets: {len(buckets)} max={max_b/1024:.1f} KB (<120)\n')
+                  if stale:
+                      stale_txt = '、'.join(stale); f.write(f'- ⚠️ 上游資料落後超過 4 天：{stale_txt}\n')
+          print(f'JSON checks OK: index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B, stale={stale}')
           "
 
       - name: 提交更新資料（安全 rebase 防撞重試）
+        if: steps.build_step.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -105,7 +149,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "今日無新資料變更"
           else
-            git commit -m "data: 每日盤後更新估值位階、自結EPS與內部人賣股"
+            git commit -m "data: 每日盤後更新 v2.0 估值位階、自結EPS、CB/現增與內部人賣股"
             for i in 1 2 3; do
               git pull --rebase --autostash origin main
               git push && exit 0

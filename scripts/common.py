@@ -1,4 +1,4 @@
-"""共用工具、官方產業代碼表、HTTP 重試與原子寫入模組（tw-fundamental-lab v1.0）。"""
+"""共用工具、官方產業代碼表、25 次題材對照、HTTP 重試與原子寫入模組（tw-fundamental-lab v2.0）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any
 import requests
 
 TZ_TW = timezone(timedelta(hours=8))
+NUM_BUCKETS = 307  # 質數模數，打破 1000 週期碰撞，零空桶且單桶 < 120 KB
 
 # 對齊 tw-stock-screener 與 TWSE/TPEx 官方產業別代碼（01–38）
 INDUSTRY_MAP: dict[str, str] = {
@@ -79,6 +80,86 @@ NULL_TOKENS: frozenset[str] = frozenset(
 )
 
 
+# 25 條台股動能細分次題材唯讀對照表（對齊 tw-macro-pulse v2.0；非交易所官方分類）
+SUBTHEMES_SPEC: list[tuple[str, str, str, list[str]]] = [
+    ("th_cpo", "CPO 矽光子／光通訊", "光收發模組、磊晶、光纖陣列、高速交換器與封測",
+     ["2330", "3711", "3363", "4979", "3163", "6442", "3081", "2455", "4971", "4991", "3105", "4908", "3234", "2345", "6451", "3265", "6257", "6223", "6515"]),
+    ("th_cowos", "CoWoS 先進封裝設備", "濕製程、點膠植晶、檢測、廠務工程、封測與載板",
+     ["2330", "3711", "3131", "3583", "6187", "6640", "5443", "2467", "8027", "6223", "2449", "6239", "6257", "3264", "2441", "2329", "2404", "6196", "3037", "3189", "8046"]),
+    ("th_aisrv", "AI 伺服器／機櫃", "整機組裝代工、滑軌與 AI 機櫃機構件",
+     ["2317", "2382", "3231", "6669", "2356", "2357", "4938", "2059", "8210", "3013"]),
+    ("th_thermal", "AI 散熱／液冷", "水冷板、均熱片、CDU 分歧管與熱交換器",
+     ["3017", "3324", "3653", "8996", "2486", "6805"]),
+    ("th_bbu", "BBU 備援電池／電源", "AI 資料中心電池備援模組與高瓦數電源供應",
+     ["6781", "3211", "4931", "3323", "6558", "3625", "6121", "5309", "2308", "2301"]),
+    ("th_pcb", "PCB／CCL／ABF載板", "高階銅箔基板、伺服器多層板與 IC 載板",
+     ["2383", "6213", "6274", "2368", "4958", "3037", "3189", "8046", "2313", "2355", "2367", "1303"]),
+    ("th_robot", "AI 機器人／自動化", "3D 視覺、減速機、滾珠螺桿、協作手臂與工控",
+     ["2359", "2049", "4576", "4583", "4585", "6188", "2464", "8374", "6215", "8234", "2395", "6166", "3019", "2374", "2233", "4571", "4540", "1597", "1504", "2308", "2317"]),
+    ("th_leo", "低軌衛星／太空通訊", "衛星 PCB、毫米波元件、地面終端與射頻封測",
+     ["2313", "3491", "6285", "2383", "6274", "3105", "2312", "2419", "5388", "4912", "6271", "6568", "2355", "2367", "2485", "3138", "4916", "3178"]),
+    ("th_drone", "軍工／無人機", "航太製造、軍用無人機、光學影像與艦艇維修",
+     ["2634", "8033", "2645", "3718", "2630", "5314", "7402", "3019", "2417", "4919", "2208"]),
+    ("th_power", "重電／電力儲能", "變壓器、GIS 氣體絕緣開關與強韌電網概念",
+     ["1519", "1513", "1503", "1514", "1504", "3708", "2371"]),
+    ("th_mem", "記憶體族群", "DRAM、NOR/NAND Flash 與工控記憶體模組",
+     ["2408", "2344", "2337", "3260", "8299", "4967", "5289", "8271", "8088", "2451", "5386", "8277"]),
+    ("th_ship", "航運（貨櫃散裝航空）", "貨櫃三雄、散裝航運與航空客貨運指標",
+     ["2603", "2609", "2615", "2606", "2607", "5608", "2646", "6757", "2601"]),
+    ("th_fin", "13 家上市金控", "台灣 13 家上市金融控股（存股／權值資金流向）",
+     ["2881", "2882", "2887", "2891", "2885", "2883", "2890", "2886", "2884", "2892", "2880", "5880", "2889"]),
+    ("th_netcom", "網通／Wi-Fi 7", "800G 資料中心交換器、Wi-Fi 7 與寬頻 CPE",
+     ["2345", "6285", "5388", "3596", "2332", "3704", "2419", "6426", "3380", "4906"]),
+    ("th_security_sw", "資安軟體／雲端AI", "資安防禦、雲端 SaaS、數位支付與系統整合",
+     ["7765", "6690", "6870", "6865", "6763", "5212", "3029", "6214", "2468", "2453", "6112", "5203", "6140"]),
+    ("th_silicon_wafer", "矽晶圓／第三代半導體", "12 吋矽晶圓、SiC/GaN 化合物半導體與磊晶",
+     ["6488", "5483", "3532", "6182", "3707", "3016", "2455", "3105", "8086"]),
+    ("th_optics", "光學鏡頭／AI眼鏡", "手機車用鏡頭、AR/VR 光學與機器視覺感測",
+     ["3008", "3406", "3019", "3504", "6209", "3428", "3630", "4976", "6789"]),
+    ("th_ic_design", "IC 設計／矽智財IP", "高階 ASIC、IP 授權、高速傳輸與邊緣 AI 晶片",
+     ["2454", "3661", "3443", "3035", "3529", "6533", "5274", "6643", "3034", "2379", "4966", "3227", "5269", "6531", "3588", "6138"]),
+    ("th_spec_chem", "特用化學／半導體材料", "先進製程化學品、光阻、濕製程材料與特化",
+     ["4772", "4749", "1773", "1727", "4755", "4770", "1717", "1711", "5234", "4768", "4722", "1722"]),
+    ("th_biotech", "生技新藥／CDMO醫材", "新藥臨床授權、CDMO 代工與高階醫材",
+     ["6446", "6472", "1795", "4743", "4174", "6547", "4162", "4123", "6589", "1784", "6838", "4105", "4147"]),
+    ("th_machine_tool", "工具機／精密傳動", "線性滑軌、氣動元件、CNC 與工業機械",
+     ["2049", "1590", "1597", "4540", "4526", "4533", "4510", "1540", "1583", "1528", "4576", "4562"]),
+    ("th_const_asset", "營建／都更資產", "指標建商、廠辦營造與都更資產題材",
+     ["2542", "2520", "2501", "2548", "5522", "2534", "2504", "5534", "2515", "2545"]),
+    ("th_auto_ev", "車用電子／電動車鏈", "車用連接器、IGBT 模組、車燈與充電樁",
+     ["2308", "2317", "3665", "3023", "1536", "6279", "1319", "1522", "3346", "2231", "3552"]),
+    ("th_green_energy", "電力綠能／太陽能", "風電鋼構、太陽能電池模組與儲能電廠",
+     ["6869", "6873", "9958", "3708", "6443", "3576", "6244", "6477", "3691"]),
+    ("th_panel_led", "面板／MicroLED／FOPLP", "面板扇出型封裝(FOPLP)、MicroLED 與電子紙",
+     ["2409", "3481", "6116", "8069", "3714", "2393", "6168", "6706"]),
+]
+
+
+def load_subthemes_spec(pulse_dir: Path | None = None) -> list[tuple[str, str, str, list[str]]]:
+    """唯讀解析 tw-macro-pulse/scripts/build_pulse.py 之 SUBTHEMES_SPEC，失敗則回退內建鏡像。"""
+    if pulse_dir:
+        bp_path = Path(pulse_dir) / "scripts" / "build_pulse.py"
+        if bp_path.exists():
+            try:
+                txt = bp_path.read_text(encoding="utf-8")
+                m_spec = re.search(r"SUBTHEMES_SPEC[^=]*=\s*\[(.*?)\n\]", txt, re.S)
+                if m_spec:
+                    parsed: list[tuple[str, str, str, list[str]]] = []
+                    for m in re.finditer(
+                        r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]*)",\s*\[([^\]]+)\]',
+                        m_spec.group(1),
+                    ):
+                        tid, tname, tdesc, cstr = m.groups()
+                        codes = re.findall(r'"(\d{4})"', cstr)
+                        if tid and codes:
+                            parsed.append((tid, tname, tdesc, codes))
+                    if len(parsed) >= 15:
+                        return parsed
+            except OSError:
+                pass
+    return list(SUBTHEMES_SPEC)
+
+
 def now_tw() -> datetime:
     return datetime.now(TZ_TW)
 
@@ -88,9 +169,9 @@ def now_tw_iso() -> str:
 
 
 def is_common_stock_code(code: Any) -> bool:
-    """僅保留一般上市櫃普通股（4 碼數字且排除 00xx ETF/ETN）。"""
+    """僅保留一般上市櫃普通股（4 碼數字且排除 00xx ETF/ETN 與 91xx TDR）。"""
     s = str(code or "").strip()
-    return bool(COMMON_STOCK_RE.match(s)) and not s.startswith("00")
+    return bool(COMMON_STOCK_RE.match(s)) and not s.startswith(("00", "91"))
 
 
 def normalize_row_keys(row: dict[str, Any]) -> dict[str, Any]:
@@ -282,12 +363,40 @@ def atomic_write_gz_json(path: str | Path, obj: Any, compresslevel: int = 6) -> 
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     raw = _json_dumps(obj, compact=True)
-    gz = gzip.compress(raw, compresslevel=compresslevel)
+    gz = gzip.compress(raw, compresslevel=compresslevel, mtime=0)
     tmp = p.with_suffix(p.suffix + ".tmp")
     with open(tmp, "wb") as f:
         f.write(gz)
     os.replace(tmp, p)
     return len(gz)
+
+
+def atomic_write_gz_if_changed(
+    path: str | Path,
+    obj: Any,
+    compresslevel: int = 6,
+    volatile_keys: tuple[str, ...] = ("updated_at",),
+) -> tuple[bool, int]:
+    """僅當忽略 volatile_keys 後之語意 JSON SHA-256 有變更才寫入（固定 mtime=0 防休市空 Commit）。"""
+    p = Path(path)
+
+    def _strip_volatile(data_obj: Any) -> Any:
+        if isinstance(data_obj, dict) and volatile_keys:
+            return {k: v for k, v in data_obj.items() if k not in volatile_keys}
+        return data_obj
+
+    new_sig = hashlib.sha256(_json_dumps(_strip_volatile(obj), compact=True)).hexdigest()
+    if p.exists():
+        try:
+            old_obj = load_gz_json(p, default=None)
+            if old_obj is not None:
+                old_sig = hashlib.sha256(_json_dumps(_strip_volatile(old_obj), compact=True)).hexdigest()
+                if old_sig == new_sig:
+                    return False, p.stat().st_size
+        except (OSError, ValueError, TypeError, gzip.BadGzipFile):
+            pass
+    gz_len = atomic_write_gz_json(p, obj, compresslevel=compresslevel)
+    return True, gz_len
 
 
 def load_json(path: str | Path, default: Any = None) -> Any:
@@ -318,7 +427,7 @@ def sanitize_finite(val: Any, ndigits: int | None = None) -> float | None:
     return round(f, ndigits) if ndigits is not None else f
 
 
-def bucket_id_for_code(code: str, num_buckets: int = 200) -> int:
+def bucket_id_for_code(code: str, num_buckets: int = NUM_BUCKETS) -> int:
     s = str(code or "").strip()
     if s.isdigit():
         return int(s) % num_buckets
@@ -326,7 +435,7 @@ def bucket_id_for_code(code: str, num_buckets: int = 200) -> int:
     return h % num_buckets
 
 
-def bucket_filename(code: str, num_buckets: int = 200) -> str:
+def bucket_filename(code: str, num_buckets: int = NUM_BUCKETS) -> str:
     return f"{bucket_id_for_code(code, num_buckets):03d}.json"
 
 
