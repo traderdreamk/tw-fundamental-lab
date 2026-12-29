@@ -1,12 +1,12 @@
-"""量化基本面翻譯引擎與靜態分層資料產生器（tw-fundamental-lab v2.0）。
+"""量化基本面翻譯引擎與靜態分層資料產生器（tw-fundamental-lab v2.1）。
 
 功能：
 1. 單季財報金額相減拆解 + 自動偵測跨分割/面額變更/巨量配股 + 面額變更過渡期股本鎖定（修 6870/7734）。
 2. 零前視偏差台灣法定財報公告遞延日（Q1->5/15、Q2->8/14、Q3->11/14、Q4->3/31、營收->次月10日）。
 3. 點時市值法 4 年每週 PE / PB / PSR 估值河流 + 白話參考股價區間（含 4 道防失真紅線）。
-4. 4 年同月淡旺季體檢（中位數法）＋ 活躍動能股存貨塞貨 vs 合約負債接單深度燈＆真 FCF。
-5. 5 年股利配息穩定度 ＋ 全台流通 CB 市價／現增撥券賣壓排雷 ＋ 25 次題材 PK / 明日隔日沖高危整合。
-6. 嚴格體積硬紅線：index < 450 KB、307 質數桶每桶 < 120 KB、alerts < 120 KB、api v2.0 < 50 KB、無 NaN/Inf。
+4. v2.1 菁英標竿分級 elite_leader（四道門檻）、4 類產業存貨 vs 合約負債防呆矩陣＆真 FCF。
+5. v2.1 CB 三重動態雷達（消化率／除權息校準防呆／130% 連續交易日贖回警戒）、5 年股利穩定度、自結 EPS 跨季誠信兌現率。
+6. 嚴格體積硬紅線：index < 450 KB、307 質數桶每桶 < 120 KB、alerts < 120 KB、api v2.0 < 50 KB（嚴守 5 欄向下相容）、無 NaN/Inf。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import argparse
 import gzip
 import json
 import math
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -31,6 +32,7 @@ from common import (
     INDUSTRY_MAP,
     NUM_BUCKETS as DEFAULT_NUM_BUCKETS,
     PB_FORCED_INDUSTRY_CODES,
+    atomic_write_gz_if_changed,
     atomic_write_if_changed,
     bucket_id_for_code,
     is_common_stock_code,
@@ -369,6 +371,7 @@ def decumulate_stock_quarters(
 def load_lab_weekly_and_splits(
     lab_dir: Path,
     months_back: int = 50,
+    recent_daily_out: dict[str, list[tuple[str, float]]] | None = None,
 ) -> tuple[list[str], dict[str, dict[str, float]], dict[str, list[tuple[str, float]]], dict[str, tuple[str, float]]]:
     """讀取 tw-backtest-lab 近 50 個月壓縮日 K 與 corp_actions.json。
 
@@ -378,6 +381,7 @@ def load_lab_weekly_and_splits(
     - split_factors: {code: [(date, share_multiplier), ...]}
       （share_multiplier > 1 代表拆股/配股；< 1 代表減資換股）
     - latest_close: {code: (date, close)}
+    若傳入 recent_daily_out，則同步填入各股最近 60 個交易日 (date, close) 供 CB 130% 強制贖回雷達計算。
     """
     hist_dir = lab_dir / "data" / "history"
     gz_files = sorted(p for p in hist_dir.glob("*.json.gz") if p.name[:4].isdigit())
@@ -447,6 +451,8 @@ def load_lab_weekly_and_splits(
     weekly_closes: dict[str, dict[str, float]] = {}
     split_factors: dict[str, list[tuple[str, float]]] = {}
     for code, pts in all_day_closes.items():
+        if recent_daily_out is not None:
+            recent_daily_out[code] = pts[-60:]
         w_map: dict[str, float] = {}
         ev_map = dict(ca_events.get(code) or {})
         prev_d, prev_c = "", 0.0
@@ -1029,8 +1035,211 @@ def surprise_to_api_code(tag: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# 深度資產負債（存貨 vs 合約負債＋真 FCF）、5Y 股利、CB/現增稀釋、跨站 Pulse（v2.0）
+# 注意股自結 EPS 跨季誠信兌現率（v2.1：輕量歷史快照＋正式季報回填比對）
 # ---------------------------------------------------------------------------
+
+def self_eps_period_to_qk(period_norm: str, period: str = "") -> str:
+    """將自結期間（如 '115-11'、'2026-11'、'115-Q3'、'115年第3季'）對應至西元財報季度 'YYYY-QN'。"""
+    cn_q = {"一": 1, "二": 2, "三": 3, "四": 4}
+    for raw in (period_norm, period):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        m_q = re.search(r"(\d{2,4})[-年/\s]*(?:Q([1-4])|第([1-4一二三四])季)", s, re.I)
+        if m_q:
+            yr = int(m_q.group(1))
+            if yr < 1911:
+                yr += 1911
+            q_tok = m_q.group(2) or m_q.group(3)
+            q_num = int(q_tok) if q_tok.isdigit() else cn_q[q_tok]
+            return f"{yr:04d}-Q{q_num}"
+        m_ym = re.search(r"(\d{2,4})[-年/\s]+(\d{1,2})", s)
+        if m_ym:
+            yr = int(m_ym.group(1))
+            mo = int(m_ym.group(2))
+            if 1 <= mo <= 12:
+                if yr < 1911:
+                    yr += 1911
+                q = (mo - 1) // 3 + 1
+                return f"{yr:04d}-Q{q}"
+    return ""
+
+
+def update_self_eps_history(
+    existing_stocks: dict[str, list[dict[str, Any]]],
+    seps_checked_all: list[dict[str, Any]],
+    max_per_stock: int = 4,
+) -> dict[str, list[dict[str, Any]]]:
+    """維護輕量歷史自結快照（單檔僅保留最近 4 筆已解析之自結期間、推算單季 EPS 與對應季度）。"""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for code, recs in (existing_stocks or {}).items():
+        if not is_common_stock_code(code) or not isinstance(recs, list):
+            continue
+        slot = out.setdefault(code, {})
+        for r in recs:
+            if not isinstance(r, dict):
+                continue
+            p_key = str(r.get("p") or "").strip()
+            qk = str(r.get("qk") or "").strip()
+            if p_key and qk and r.get("est_q") is not None:
+                slot[p_key] = {
+                    "p": p_key,
+                    "qk": qk,
+                    "sm": int(r.get("sm") or 1),
+                    "eps": sanitize_finite(r.get("eps"), 2),
+                    "est_q": sanitize_finite(r.get("est_q"), 2),
+                    "d": str(r.get("d") or ""),
+                }
+
+    for item in seps_checked_all or []:
+        code = str(item.get("code") or "").strip()
+        if not is_common_stock_code(code):
+            continue
+        eps_v = item.get("eps")
+        if eps_v is None:
+            continue
+        p_norm = str(item.get("period_norm") or item.get("period") or "").strip()
+        qk = self_eps_period_to_qk(p_norm, str(item.get("period") or ""))
+        if not p_norm or not qk:
+            continue
+        sm = int(item.get("span_months") or 1)
+        mult = 3.0 if sm == 1 else (1.5 if sm == 2 else 1.0)
+        est_q = sanitize_finite(float(eps_v) * mult, 2)
+        if est_q is None:
+            continue
+        d_str = str(item.get("date") or "")
+        slot = out.setdefault(code, {})
+        prev = slot.get(p_norm)
+        if prev is None or d_str >= prev.get("d", "") or item.get("is_update"):
+            slot[p_norm] = {
+                "p": p_norm,
+                "qk": qk,
+                "sm": sm,
+                "eps": sanitize_finite(eps_v, 2),
+                "est_q": est_q,
+                "d": d_str,
+            }
+
+    trimmed: dict[str, list[dict[str, Any]]] = {}
+    for code, by_p in sorted(out.items()):
+        ordered = sorted(by_p.values(), key=lambda x: (x["qk"], x["p"], x["d"]), reverse=True)[:max_per_stock]
+        if ordered:
+            trimmed[code] = ordered
+    return trimmed
+
+
+def evaluate_self_eps_integrity(
+    history_records: list[dict[str, Any]] | None,
+    sq_by_key: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """以正式季報（ajax_t163sb04）回填比對歷史自結推算單季 EPS，計算跨季誠信兌現率。
+
+    規則：
+    - 誤差在 ±15% 內（或正式高於自結）→ ✅ 自結誠信高
+    - 正式季報低於自結推算逾 25% → ⚠️ 歷史自結曾灌水／業外撐場
+    - 若尚無可比對之歷史已開獎季度（或僅落在 15%～25% 灰色地帶）→ 回傳 None 保持靜默。
+    """
+    if not history_records or not sq_by_key:
+        return None
+    matched: list[dict[str, Any]] = []
+    seen_qks: set[str] = set()
+    for rec in history_records:
+        qk = str(rec.get("qk") or "")
+        if not qk or qk in seen_qks:
+            continue
+        q_row = sq_by_key.get(qk)
+        if not q_row:
+            continue
+        act = q_row.get("eps")
+        est = rec.get("est_q")
+        if act is None or est is None:
+            continue
+        act_f, est_f = float(act), float(est)
+        seen_qks.add(qk)
+        status = 0
+        if est_f > 0:
+            shortfall = (est_f - act_f) / est_f
+            if act_f >= est_f or shortfall <= 0.15:
+                status = 1
+            elif shortfall > 0.25:
+                status = -1
+        elif est_f < 0:
+            if act_f >= est_f:
+                status = 1
+            elif act_f < est_f * 1.25:
+                status = -1
+        else:
+            if act_f >= -0.05:
+                status = 1
+            elif act_f < -0.10:
+                status = -1
+        matched.append({
+            "qk": qk,
+            "est": round(est_f, 2),
+            "act": round(act_f, 2),
+            "s": status,
+        })
+
+    if not matched:
+        return None
+    bad = next((m for m in matched if m["s"] == -1), None)
+    if bad:
+        return {
+            "s": -1,
+            "tag": "⚠️ 歷史自結曾灌水／業外撐場",
+            "qk": short_q_key(bad["qk"]),
+            "est": bad["est"],
+            "act": bad["act"],
+            "n": len(matched),
+        }
+    good = next((m for m in matched if m["s"] == 1), None)
+    if good:
+        return {
+            "s": 1,
+            "tag": "✅ 自結誠信高",
+            "qk": short_q_key(good["qk"]),
+            "est": good["est"],
+            "act": good["act"],
+            "n": len(matched),
+        }
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 深度資產負債四類產業防呆矩陣（v2.1）、5Y 股利、CB 三重雷達、跨站 Pulse
+# ---------------------------------------------------------------------------
+
+CLASS_A_IND_CODES: frozenset[str] = frozenset({"14", "30", "36", "05"})
+CLASS_D_IND_CODES: frozenset[str] = frozenset({"15", "16", "18", "19", "20", "23", "29", "32", "34", "35"})
+CLASS_A_BIZ_KEYWORDS: tuple[str, ...] = (
+    "自動化設備", "半導體設備", "製程設備", "檢測設備", "客製化設備", "精密設備",
+    "量測系統", "自動化系統", "廠務工程", "無塵室", "機電工程", "統包工程",
+    "工程承攬", "工程規劃", "系統整合", "系統開發", "資訊軟體", "雲端", "SaaS",
+    "重電", "變壓器",
+)
+
+
+def classify_deep_bs_industry(ind_code: str, biz: str = "", name: str = "") -> str:
+    """四類產業存貨／合約負債分流矩陣（優先官方產業別，輔以 main_business 關鍵字）。
+
+    - C 類：金融／金控／銀行／壽險／證券（不適用存貨／合約負債模型）
+    - A 類：接單預收型（設備／自動化／系統整合／軟體／重電工程／營建）
+    - D 類：通路／消費／一般服務（改以年報週轉天數與真 FCF 為主）
+    - B 類：製造／IC 設計／電子零組件（存貨 YoY − 近季營收 YoY 剪刀差模型）
+    """
+    ic = str(ind_code or "20").strip()
+    nm = str(name or "").strip()
+    bz = str(biz or "").strip()
+    if ic in FINANCIAL_INDUSTRY_CODES or nm.endswith(("金控", "商業銀行", "銀行", "人壽", "產險", "證券")):
+        return "C"
+    if ic in CLASS_A_IND_CODES:
+        return "A"
+    if bz and ic not in {"24", "28", "29", "18", "16"} and any(kw in bz for kw in CLASS_A_BIZ_KEYWORDS):
+        return "A"
+    if ic in CLASS_D_IND_CODES:
+        return "D"
+    return "B"
+
 
 def evaluate_deep_bs(
     code: str,
@@ -1041,8 +1250,35 @@ def evaluate_deep_bs(
     latest_q_rev_k: float | None,
     yoy_3m: float | None,
     lat_yoy: float | None,
+    *,
+    biz: str = "",
+    name: str = "",
+    sq_by_key: dict[str, dict[str, Any]] | None = None,
+    latest_annual: list[Any] | None = None,
 ) -> dict[str, Any] | None:
-    """評估活躍動能股「真接單備貨 vs 存貨塞貨警訊」與真自由現金流 FCF = OCF - |CapEx|。"""
+    """v2.1 四類產業防呆矩陣：依產業分流評估存貨／合約負債與真自由現金流 FCF = OCF - |CapEx|。"""
+    cls_type = classify_deep_bs_industry(ind_code, biz=biz, name=name)
+    if cls_type == "C":
+        return {
+            "c": 0,
+            "cls": "C",
+            "qk": latest_qk,
+            "l": "🏦 金融業不適用存貨／合約負債模型",
+            "inv": None,
+            "ar": None,
+            "cl": None,
+            "iq": None,
+            "iy": None,
+            "cq": None,
+            "cy": None,
+            "cp": None,
+            "cfk": "",
+            "ocf": None,
+            "cap": None,
+            "fcf": None,
+            "d": "金融／金控／銀行／壽險／證券業因放款與保單結構特殊，不適用製造業存貨與合約負債模型，不亮任何假燈。",
+        }
+
     rec = deep_cache_stocks.get(code)
     if not rec:
         return None
@@ -1050,7 +1286,6 @@ def evaluate_deep_bs(
     cf_map = rec.get("cf") or {}
     if not bs_map:
         return None
-    # 優先用 latest_qk，否則退回快取內最新一季
     qk = latest_qk if latest_qk in bs_map else max(bs_map.keys())
     cur = bs_map.get(qk)
     if not cur:
@@ -1089,41 +1324,158 @@ def evaluate_deep_bs(
     capex_ytd = abs(float(cf_cur["capex_ytd"])) if (cf_cur and cf_cur.get("capex_ytd") is not None) else None
     fcf_ytd = round(float(ocf_ytd) - capex_ytd, 0) if (ocf_ytd is not None and capex_ytd is not None) else None
 
-    inv_high = (inv_qoq is not None and inv_qoq >= 20.0) or (inv_yoy is not None and inv_yoy >= 35.0)
-    is_bull = bool(
-        (cl_pct is not None and cl_pct >= 10.0 and ((cl_qoq is not None and cl_qoq >= 20.0) or (cl_yoy is not None and cl_yoy >= 25.0)))
-        or (cl_pct is not None and cl_pct >= 5.0 and ((cl_qoq is not None and cl_qoq >= 50.0) or (cl_yoy is not None and cl_yoy >= 50.0)))
-    )
-    cl_drop_warn = bool(cl_pct is not None and cl_pct >= 10.0 and cl_qoq is not None and cl_qoq <= -15.0)
-    rev_weak = bool(
-        (yoy_3m is not None and yoy_3m < 5.0)
-        or (inv_yoy is not None and yoy_3m is not None and (inv_yoy - yoy_3m) >= 40.0 and lat_yoy is not None and lat_yoy < 0.0)
-    )
-    is_stuffing = bool(ind_code != "14" and inv_high and (cl_drop_warn or (not is_bull and rev_weak)))
+    ar_days = latest_annual[3] if (latest_annual and len(latest_annual) > 3) else None
+    inv_days = latest_annual[4] if (latest_annual and len(latest_annual) > 4) else None
 
-    if is_stuffing:
-        d_code = 3
-        d_label = "🚨 存貨塞貨警訊"
-        if cl_drop_warn:
-            d_desc = f"存貨攀升但合約負債季減 {cl_qoq:+.1f}%，留意備貨過多。"
+    gap_cur: float | None = None
+    gap_prev: float | None = None
+    rev_yoy_used: float | None = None
+    mild_warn = 0
+
+    if cls_type == "A":
+        # A 類（接單預收型：設備／自動化／系統整合／軟體／重電工程／營建）
+        is_bull = bool(
+            (cl_pct is not None and cl_pct >= 10.0 and ((cl_qoq is not None and cl_qoq >= 20.0) or (cl_yoy is not None and cl_yoy >= 25.0)))
+            or (cl_pct is not None and cl_pct >= 5.0 and ((cl_qoq is not None and cl_qoq >= 50.0) or (cl_yoy is not None and cl_yoy >= 50.0)))
+            or (cl_pct is not None and cl_pct >= 5.0 and cl_qoq is not None and cl_qoq >= 15.0 and cl_yoy is not None and cl_yoy >= 20.0)
+        )
+        inv_high = (inv_qoq is not None and inv_qoq >= 20.0) or (inv_yoy is not None and inv_yoy >= 35.0)
+        cl_drop_warn = bool(cl_pct is not None and cl_pct >= 10.0 and cl_qoq is not None and cl_qoq <= -15.0)
+        if ind_code == "14":
+            # 營建股存貨（待售房地／在建工程）豁免製造業庫存塞車紅燈
+            if is_bull:
+                d_code = 1
+                d_label = "📦 預售合約負債強"
+                parts = [f"合約負債佔季營收 {cl_pct:.1f}%"]
+                if cl_qoq is not None:
+                    parts.append(f"季增 {cl_qoq:+.1f}%")
+                if cl_yoy is not None:
+                    parts.append(f"年增 {cl_yoy:+.1f}%")
+                d_desc = "、".join(parts) + "（營建待售房地／在建工程豁免製造業庫存塞車紅燈）。"
+            else:
+                d_code = 2
+                d_label = "🏗️ 營建存貨豁免塞貨燈"
+                d_desc = "營建股存貨屬待售房地／在建工程，豁免製造業庫存塞車紅燈，請搭配預售合約負債與交屋認列時程判讀。"
+        elif is_bull:
+            d_code = 1
+            d_label = "📦 真接單備貨"
+            parts = [f"合約負債（流+非流）佔季營收 {cl_pct:.1f}%"]
+            if cl_qoq is not None:
+                parts.append(f"季增 {cl_qoq:+.1f}%")
+            if cl_yoy is not None:
+                parts.append(f"年增 {cl_yoy:+.1f}%")
+            d_desc = "、".join(parts) + "，屬接單預收型在手訂單驅動備貨。"
+        elif inv_high and cl_drop_warn:
+            d_code = 3
+            d_label = "⚠️ 預收退潮且存貨升"
+            d_desc = f"接單型企業存貨攀升但合約負債季減 {cl_qoq:+.1f}%，留意新接單動能轉弱。"
         else:
-            d_desc = f"存貨大增且營收動能偏弱（近3月YoY {yoy_3m if yoy_3m is not None else 0:+.1f}%）。"
-    elif is_bull:
-        d_code = 1
-        d_label = "📦 真接單備貨"
-        parts = [f"合約負債佔季營收 {cl_pct:.1f}%"]
-        if cl_qoq is not None:
-            parts.append(f"季增 {cl_qoq:+.1f}%")
-        if cl_yoy is not None:
-            parts.append(f"年增 {cl_yoy:+.1f}%")
-        d_desc = "、".join(parts) + "，屬在手訂單驅動備貨。"
-    else:
+            d_code = 2
+            d_label = "⚖️ 接單與存貨平穩"
+            d_desc = "接單預收型企業之合約負債與存貨未見異常爆量或退潮訊號。"
+    elif cls_type == "D":
+        # D 類（通路／消費／一般服務）：改以年報週轉天數與真 FCF 為主，不硬套合約負債接單燈
         d_code = 2
-        d_label = "⚖️ 存貨與接單平穩"
-        d_desc = "存貨與預收款未見異常爆量或塞貨訊號。"
+        d_label = "🏪 通路／服務體質（週轉＋FCF）"
+        bits = []
+        if inv_days is not None:
+            bits.append(f"年報銷貨 {inv_days:.0f} 天")
+        if ar_days is not None:
+            bits.append(f"收現 {ar_days:.0f} 天")
+        fcf_yi_v = _yi(fcf_ytd)
+        if fcf_yi_v is not None:
+            bits.append(f"YTD 真 FCF {fcf_yi_v:+.2f} 億")
+        tail = "、".join(bits)
+        d_desc = f"通路／消費／一般服務業不硬套合約負債接單燈，改看年報週轉與真 FCF{('（' + tail + '）') if tail else ''}。"
+    else:
+        # B 類（製造／IC 設計／電子零組件）：存貨 YoY − 近季營收 YoY 剪刀差模型
+        gaps: list[dict[str, Any]] = []
+        for q_i in sorted(bs_map.keys()):
+            yi, qi = parse_q_key(q_i)
+            y_prev_k = fmt_q_key(yi - 1, qi)
+            if y_prev_k not in bs_map:
+                continue
+            iy_i = _pct_chg(bs_map[q_i].get("inv"), bs_map[y_prev_k].get("inv"))
+            if iy_i is None:
+                continue
+            ry_i: float | None = None
+            if sq_by_key and q_i in sq_by_key and y_prev_k in sq_by_key:
+                ry_i = _pct_chg(sq_by_key[q_i].get("rev"), sq_by_key[y_prev_k].get("rev"))
+            if ry_i is None and q_i == qk:
+                ry_i = yoy_3m if yoy_3m is not None else lat_yoy
+            if ry_i is None:
+                continue
+            gaps.append({"qk": q_i, "iy": iy_i, "ry": round(float(ry_i), 1), "gap": round(iy_i - float(ry_i), 1)})
 
-    return {
+        if len(gaps) >= 2:
+            g_prev_obj, g_cur_obj = gaps[-2], gaps[-1]
+            gap_prev = g_prev_obj["gap"]
+            gap_cur = g_cur_obj["gap"]
+            rev_yoy_used = g_cur_obj["ry"]
+            if gap_cur > 25.0 and gap_prev > 0.0 and gap_cur > gap_prev:
+                d_code = 3
+                d_label = "⚠️ 庫存塞車警戒"
+                d_desc = (
+                    f"製造／IC 剪刀差（存貨YoY−營收YoY）連續 2 季惡化："
+                    f"{short_q_key(g_prev_obj['qk'])} {gap_prev:+.1f}% → {short_q_key(g_cur_obj['qk'])} {gap_cur:+.1f}%（逾 +25%），留意庫存去化壓力。"
+                )
+            elif g_cur_obj["iy"] > 0.0 and rev_yoy_used >= 15.0 and gap_cur <= 15.0:
+                d_code = 1
+                d_label = "📦 積極備料衝出貨"
+                d_desc = (
+                    f"存貨年增 {g_cur_obj['iy']:+.1f}% 但近季營收同步高成長 {rev_yoy_used:+.1f}%"
+                    f"（剪刀差 {gap_cur:+.1f}% ≤ +15%），屬積極備料衝出貨。"
+                )
+            else:
+                d_code = 2
+                d_label = "⚖️ 存貨與出貨平穩"
+                d_desc = (
+                    f"最新季存貨年增 {g_cur_obj['iy']:+.1f}%、營收年增 {rev_yoy_used:+.1f}%"
+                    f"（剪刀差 {gap_cur:+.1f}%），未觸發連續 2 季庫存塞車警戒。"
+                )
+        elif len(gaps) == 1:
+            g_cur_obj = gaps[0]
+            gap_cur = g_cur_obj["gap"]
+            rev_yoy_used = g_cur_obj["ry"]
+            if gap_cur > 35.0:
+                d_code = 2
+                mild_warn = 1
+                d_label = "🟡 存貨增速偏高（僅1季YoY）"
+                d_desc = (
+                    f"快取目前僅 {short_q_key(g_cur_obj['qk'])} 單季可算年增，剪刀差達 {gap_cur:+.1f}%（> +35%），"
+                    "降為溫和黃燈提醒，待下季財報續驗。"
+                )
+            elif g_cur_obj["iy"] > 0.0 and rev_yoy_used >= 15.0 and gap_cur <= 15.0:
+                d_code = 1
+                d_label = "📦 積極備料衝出貨"
+                d_desc = (
+                    f"存貨年增 {g_cur_obj['iy']:+.1f}% 且營收同步高成長 {rev_yoy_used:+.1f}%"
+                    f"（剪刀差 {gap_cur:+.1f}% ≤ +15%），屬積極備料衝出貨。"
+                )
+            else:
+                d_code = 2
+                d_label = "⚖️ 存貨與出貨平穩"
+                d_desc = f"單季存貨年增 {g_cur_obj['iy']:+.1f}%、營收年增 {rev_yoy_used:+.1f}%（剪刀差 {gap_cur:+.1f}%）。"
+        else:
+            # 快取無去年同期可供 YoY 比對時的相容回退（保底不報錯）
+            inv_high = inv_qoq is not None and inv_qoq >= 20.0
+            rev_weak = bool(yoy_3m is not None and yoy_3m < 5.0 and (lat_yoy is None or lat_yoy < 0.0))
+            if inv_high and rev_weak:
+                d_code = 3
+                d_label = "⚠️ 庫存塞車警戒"
+                d_desc = f"存貨季增 {inv_qoq:+.1f}% 且營收動能偏弱（近3月YoY {yoy_3m:+.1f}%）。"
+            elif inv_qoq is not None and inv_qoq > 0.0 and yoy_3m is not None and yoy_3m >= 15.0 and inv_qoq <= yoy_3m + 15.0:
+                d_code = 1
+                d_label = "📦 積極備料衝出貨"
+                d_desc = f"存貨季增 {inv_qoq:+.1f}% 搭配近 3 月營收年增 {yoy_3m:+.1f}%，屬積極備料衝出貨。"
+            else:
+                d_code = 2
+                d_label = "⚖️ 存貨與出貨平穩"
+                d_desc = "存貨與出貨節奏未見異常塞車訊號。"
+
+    out_obj: dict[str, Any] = {
         "c": d_code,
+        "cls": cls_type,
         "qk": qk,
         "l": d_label,
         "inv": _yi(inv_cur),
@@ -1140,6 +1492,20 @@ def evaluate_deep_bs(
         "fcf": _yi(fcf_ytd),
         "d": d_desc,
     }
+    if gap_cur is not None:
+        out_obj["gap"] = gap_cur
+    if gap_prev is not None:
+        out_obj["pgap"] = gap_prev
+    if rev_yoy_used is not None:
+        out_obj["ry"] = rev_yoy_used
+    if mild_warn:
+        out_obj["w"] = 1
+    if cls_type == "D":
+        if inv_days is not None:
+            out_obj["id"] = round(float(inv_days), 0)
+        if ar_days is not None:
+            out_obj["ad"] = round(float(ar_days), 0)
+    return out_obj
 
 
 def build_dividends_summary(
@@ -1214,6 +1580,88 @@ def build_dividends_summary(
     }
 
 
+def compute_cb_130_streak(
+    daily_closes: list[tuple[str, float]] | None,
+    conv_px: float | None,
+    conv_start: str,
+    ref_date_str: str,
+) -> int:
+    """實算發行滿 3 個月（ref_dt >= conv_start）流通 CB 最近連續幾個交易日收盤價 >= 轉換價 × 1.30。"""
+    if not daily_closes or not conv_px or conv_px <= 0 or not conv_start or len(conv_start) != 10:
+        return 0
+    try:
+        ref_dt = date.fromisoformat(ref_date_str)
+        start_dt = date.fromisoformat(conv_start)
+    except ValueError:
+        return 0
+    if ref_dt < start_dt:
+        return 0
+    thresh = float(conv_px) * 1.30
+    streak = 0
+    for d_str, close_v in reversed(daily_closes):
+        if d_str > ref_date_str:
+            continue
+        if d_str < conv_start:
+            break
+        if close_v >= thresh:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def check_cb_ex_div_calibration(
+    conv_px: float | None,
+    chg_date: str,
+    ex_div_events: list[dict[str, Any]] | None,
+    ref_date_str: str,
+) -> tuple[bool, float | None, str]:
+    """除權息轉換價防呆：若近 30 日內剛除權息且理論除息轉換價與原欄位落差 > 3%，標記「除權息轉換價校準中」。"""
+    if not conv_px or conv_px <= 0 or not ex_div_events:
+        return False, None, ""
+    try:
+        ref_dt = date.fromisoformat(ref_date_str)
+    except ValueError:
+        return False, None, ""
+    best_gap = 0.0
+    best_theo: float | None = None
+    best_d = ""
+    for ev in ex_div_events:
+        ev_d = str(ev.get("date") or "")
+        if len(ev_d) != 10:
+            continue
+        try:
+            ev_dt = date.fromisoformat(ev_d)
+        except ValueError:
+            continue
+        days_ago = (ref_dt - ev_dt).days
+        if not (0 <= days_ago <= 30):
+            continue
+        if chg_date and len(chg_date) == 10 and chg_date >= ev_d:
+            continue
+        pre_c = float(ev.get("pre_close") or 0.0)
+        cash_d = float(ev.get("cash_div") or 0.0)
+        stock_d = float(ev.get("stock_div") or 0.0)
+        ref_p = float(ev.get("ref_price") or 0.0)
+        if pre_c <= 0 or (cash_d <= 0 and stock_d <= 0):
+            continue
+        if ref_p > 0 and ref_p < pre_c:
+            ratio = ref_p / pre_c
+        else:
+            ratio = (pre_c - cash_d) / (pre_c * (1.0 + stock_d))
+        if ratio <= 0 or ratio >= 1.5:
+            continue
+        theo = float(conv_px) * ratio
+        gap_pct = abs(theo - float(conv_px)) / float(conv_px) * 100.0
+        if gap_pct > 3.0 and gap_pct > best_gap:
+            best_gap = gap_pct
+            best_theo = round(theo, 2)
+            best_d = ev_d
+    if best_theo is not None:
+        return True, best_theo, best_d
+    return False, None, ""
+
+
 def evaluate_dilution(
     code: str,
     px: float | None,
@@ -1221,8 +1669,11 @@ def evaluate_dilution(
     ref_date_str: str,
     cbs_by_code: dict[str, list[dict[str, Any]]],
     spos_by_code: dict[str, list[dict[str, Any]]],
+    *,
+    daily_closes: list[tuple[str, float]] | None = None,
+    recent_ex_divs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """評估流通可轉債（CB）套利轉換賣壓與近期現金增資撥券警報。"""
+    """v2.1 CB 三重動態雷達（消化率／除權息轉換價防呆／130% 強制贖回連續天數）與近期現金增資撥券警報。"""
     cbs = cbs_by_code.get(code) or []
     spos = spos_by_code.get(code) or []
     if not cbs and not spos:
@@ -1232,24 +1683,78 @@ def evaluate_dilution(
     cb_items = []
     cb_yi_tot = 0.0
     cb_hot = False
+    cb_heavy = False
+    cb_ex_any = False
+    max_streak_130 = 0
+    max_r130 = 0
+    all_digested = bool(cbs)
+    min_rem_pct: float | None = None
+    non_digested_arb = False
+
     for cb in sorted(cbs, key=lambda x: float(x.get("out_yi") or 0.0), reverse=True):
         out_yi = float(cb.get("out_yi") or 0.0)
+        issue_yi = float(cb.get("issue_yi") or 0.0)
         cb_yi_tot += out_yi
         conv_px = cb.get("conv_px")
         cb_px = cb.get("cb_px")
         conv_start = str(cb.get("conv_start") or "")
+        chg_date = str(cb.get("chg_date") or "")
         dil_one = (out_yi / float(mcap_yi) * 100.0) if (mcap_yi and mcap_yi > 0) else 0.0
         window_open = bool(conv_start and conv_start <= ref_date_str)
-        hot = bool(
+
+        # 1. 已轉換消化率：(發行總額 - 尚餘流通餘額) / 發行總額
+        conv_pct: float | None = None
+        rem_pct: float | None = None
+        if issue_yi > 0:
+            conv_pct = round(max(0.0, min(100.0, (issue_yi - out_yi) / issue_yi * 100.0)), 1)
+            rem_pct = round(max(0.0, min(100.0, 100.0 - conv_pct)), 1)
+            if min_rem_pct is None or rem_pct < min_rem_pct:
+                min_rem_pct = rem_pct
+        digested = bool(conv_pct is not None and conv_pct > 70.0)
+        if not digested:
+            all_digested = False
+
+        # 2. 除權息轉換價防呆（近 30 日除權息落差 > 3%）
+        ex_cal, _theo_cpx, _ex_d = check_cb_ex_div_calibration(conv_px, chg_date, recent_ex_divs, ref_date_str)
+        if ex_cal:
+            cb_ex_any = True
+
+        # 3. 130% 強制贖回雷達（發行滿 3 個月：ref_dt >= conv_start）
+        streak_130 = compute_cb_130_streak(daily_closes, conv_px, conv_start, ref_date_str)
+        if streak_130 > max_streak_130:
+            max_streak_130 = streak_130
+        r130_one = 2 if streak_130 >= 30 else (1 if streak_130 >= 15 else 0)
+        if r130_one > max_r130:
+            max_r130 = r130_one
+
+        in_arb = bool(
             window_open
-            and dil_one >= 3.0
             and (
                 (cb_px is not None and cb_px >= 115.0)
-                or (px is not None and conv_px is not None and conv_px > 0 and px >= conv_px * 1.05)
+                or (not ex_cal and px is not None and conv_px is not None and conv_px > 0 and px >= conv_px * 1.05)
             )
         )
+        heavy_one = bool(in_arb and not digested and rem_pct is not None and rem_pct > 50.0)
+        # 若已轉換 > 70% 則降級賣壓警告；高套利且餘額 > 50% 則升級為倒貨重壓
+        if digested:
+            hot = False
+        elif heavy_one:
+            hot = True
+            cb_heavy = True
+        else:
+            hot = bool(in_arb and dil_one >= 3.0)
+        if in_arb and not digested:
+            non_digested_arb = True
         if hot:
             cb_hot = True
+
+        cb_flags = (
+            (1 if digested else 0)
+            | (2 if heavy_one else 0)
+            | (4 if ex_cal else 0)
+            | (8 if r130_one == 1 else 0)
+            | (16 if r130_one == 2 else 0)
+        )
         if len(cb_items) < 3:
             cb_items.append([
                 cb.get("bond_code", ""),
@@ -1258,19 +1763,31 @@ def evaluate_dilution(
                 round(float(cb_px), 2) if cb_px else None,
                 conv_start[2:].replace("-", "") if conv_start else "",
                 1 if hot else 0,
+                round(issue_yi, 2) if issue_yi > 0 else None,
+                conv_pct,
+                streak_130,
+                cb_flags,
             ])
+
     cb_dil_pct = round(cb_yi_tot / float(mcap_yi) * 100.0, 1) if (mcap_yi and mcap_yi > 0 and cb_yi_tot > 0) else None
 
-    # 若整體 CB 餘額達市值 3% 以上且單檔有高轉換價位，也標記為 cb_hot
-    if not cb_hot and cb_dil_pct is not None and cb_dil_pct >= 3.0:
-        for cb in cbs:
-            cs = str(cb.get("conv_start") or "")
-            if cs and cs <= ref_date_str:
-                cb_px = cb.get("cb_px")
-                conv_px = cb.get("conv_px")
-                if (cb_px is not None and cb_px >= 115.0) or (px and conv_px and conv_px > 0 and px >= conv_px * 1.05):
-                    cb_hot = True
-                    break
+    # 若整體 CB 餘額達市值 3% 以上且有未完全消化之高轉換 CB，亦標記為 cb_hot
+    if not cb_hot and cb_dil_pct is not None and cb_dil_pct >= 3.0 and non_digested_arb:
+        cb_hot = True
+
+    # 組合精簡白話 CB 雷達結論（優先序：130%觸發 > 倒貨重壓 > 逼近130% > 除權息校準 > 大多已轉換）
+    cb_note = ""
+    if cbs:
+        if max_r130 == 2:
+            cb_note = "🚨 觸發 130% 強制贖回警戒（留意逼轉賣壓）"
+        elif cb_heavy:
+            cb_note = "💣 潛在轉換倒貨重壓"
+        elif max_r130 == 1:
+            cb_note = f"⚡ 逼近 130% 贖回條款（已連 {max_streak_130}/30 日）"
+        elif cb_ex_any:
+            cb_note = "除權息轉換價校準中"
+        elif all_digested and min_rem_pct is not None:
+            cb_note = f"CB 大多已轉換（餘額剩 {min_rem_pct:.0f}%）"
 
     spo_items = []
     for sp in spos:
@@ -1305,14 +1822,21 @@ def evaluate_dilution(
 
     if not cb_items and not spo_items:
         return None
-    return {
+    res: dict[str, Any] = {
         "cb": cb_items,
         "cby": round(cb_yi_tot, 2),
         "cbd": cb_dil_pct,
         "cbh": 1 if cb_hot else 0,
+        "cb_heavy": 1 if cb_heavy else 0,
+        "cb_ex": 1 if cb_ex_any else 0,
+        "s130": max_streak_130,
+        "r130": max_r130,
         "spo": spo_items,
         "sph": 1 if spo_items else 0,
     }
+    if cb_note:
+        res["cb_note"] = cb_note
+    return res
 
 
 def load_macro_pulse_data(pulse_dir: Path | None) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, list[str]], dict[str, dict[str, Any]], str]:
@@ -1825,8 +2349,72 @@ def classify_verdict(
     return "steady", reasons[:3]
 
 
+def evaluate_elite_leader(
+    verdict: str,
+    rev_m: dict[str, Any],
+    sq_by_key: dict[str, dict[str, Any]],
+    latest_q: dict[str, Any],
+    risks: dict[str, Any] | None,
+    dil: dict[str, Any] | None,
+) -> bool:
+    """v2.1 菁英分級 elite_leader（👑 業績主升段標竿）：嚴格四道門檻純本地運算。
+
+    - 條件 A：符合現行 strong_growth（已排除虧損、本業虧損、營建單月崩跌、微利股）。
+    - 條件 B（營收加速度）：最新月營收 YoY >= 25% 且（近 3 月均 YoY > 近 12 月均 YoY 或創近 12 月新高）。
+    - 條件 C（三率驗證）：最新一季毛利率 YoY >= 0 或營益率 YoY >= 0，且營益率 YoY >= -2.0 個百分點。
+    - 條件 D（排雷乾淨）：4 盞排雷燈皆無紅燈（bitmask == 0），且未觸發 CB 高轉換倒貨重壓或近 14 日現增撥券高危。
+    """
+    # 條件 A
+    if verdict != "strong_growth":
+        return False
+
+    # 條件 B（營收加速度）
+    lat_yoy = rev_m.get("yoy")
+    yoy_3m = rev_m.get("yoy_3m")
+    yoy_12m = rev_m.get("yoy_12m")
+    hi_m = int(rev_m.get("hi_months") or 0)
+    if lat_yoy is None or float(lat_yoy) < 25.0:
+        return False
+    accel_ok = (yoy_3m is not None and yoy_12m is not None and float(yoy_3m) > float(yoy_12m)) or (hi_m >= 12)
+    if not accel_ok:
+        return False
+
+    # 條件 C（三率驗證：同季年增比對，防流血衝營收）
+    qk = str((latest_q or {}).get("qk") or "")
+    if not qk or len(qk) < 7:
+        return False
+    y_num, q_num = parse_q_key(qk)
+    prev_y_q = (sq_by_key or {}).get(fmt_q_key(y_num - 1, q_num))
+    if not prev_y_q:
+        return False
+    om_cur = latest_q.get("om")
+    om_py = prev_y_q.get("om")
+    if om_cur is None or om_py is None:
+        return False
+    om_yoy = round(float(om_cur) - float(om_py), 2)
+    if om_yoy < -2.0:
+        return False
+    gm_cur = latest_q.get("gm")
+    gm_py = prev_y_q.get("gm")
+    gm_yoy = round(float(gm_cur) - float(gm_py), 2) if (gm_cur is not None and gm_py is not None) else None
+    if not ((gm_yoy is not None and gm_yoy >= 0.0) or om_yoy >= 0.0):
+        return False
+
+    # 條件 D（排雷乾淨：4 燈零紅燈、無 CB 倒貨重壓、無近 14 日現增高危）
+    if risks and int(risks.get("bitmask") or 0) != 0:
+        return False
+    if dil:
+        if dil.get("cb_heavy"):
+            return False
+        for sp in (dil.get("spo") or []):
+            days_v = sp.get("days")
+            if days_v is not None and -2 <= int(days_v) <= 14:
+                return False
+    return True
+
+
 # ---------------------------------------------------------------------------
-# 主建置流程（v2.0）
+# 主建置流程（v2.1）
 # ---------------------------------------------------------------------------
 
 def _load_corp_action_divs(lab_dir: Path) -> dict[str, dict[int, list[float]]]:
@@ -1858,6 +2446,39 @@ def _load_corp_action_divs(lab_dir: Path) -> dict[str, dict[int, list[float]]]:
     return out
 
 
+def _load_recent_ex_div_events(
+    lab_dir: Path,
+    ref_date_str: str,
+    window_days: int = 30,
+) -> dict[str, list[dict[str, Any]]]:
+    """讀取近 window_days 日內之除權息事件（供 CB 除權息轉換價防呆使用）。"""
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    ca_path = lab_dir / "data" / "corp_actions.json"
+    if not ca_path.exists() or len(ref_date_str) != 10:
+        return {}
+    try:
+        ref_dt = date.fromisoformat(ref_date_str)
+    except ValueError:
+        return {}
+    obj = load_json(ca_path, default={}) or {}
+    events = obj.get("events") if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
+    for ev in events or []:
+        if not isinstance(ev, dict) or ev.get("type") != "ex_dividend":
+            continue
+        code = str(ev.get("code") or "").strip()
+        d_str = str(ev.get("date") or "").strip()
+        if not is_common_stock_code(code) or len(d_str) != 10:
+            continue
+        try:
+            ev_dt = date.fromisoformat(d_str)
+        except ValueError:
+            continue
+        days_ago = (ref_dt - ev_dt).days
+        if 0 <= days_ago <= window_days:
+            out[code].append(ev)
+    return dict(out)
+
+
 def build_all(
     raw_dir: Path,
     lab_dir: Path,
@@ -1879,7 +2500,7 @@ def build_all(
     daily_val_stocks = daily_val.get("stocks") or {}
     biz_profiles = (load_gz_json(raw_dir / "biz_profiles.json.gz", default={}) or {}).get("profiles") or {}
 
-    # v2.0 新資料層（皆容錯允許尚未補齊或檔案不存在）
+    # v2.0 / v2.1 新資料層（皆容錯允許尚未補齊或檔案不存在）
     deep_bs_payload = load_gz_json(raw_dir / "deep_bs_cache.json.gz", default={}) or {}
     deep_cache_stocks: dict[str, dict[str, Any]] = deep_bs_payload.get("stocks") or {}
     div_payload = load_gz_json(raw_dir / "dividends_5y.json.gz", default={}) or {}
@@ -1924,7 +2545,7 @@ def build_all(
         if is_common_stock_code(c):
             spos_by_code[c].append(sp)
 
-    # 唯讀整合 tw-macro-pulse v2.0（水溫 + 25 次題材 + 明日純隔日沖高危名單）
+    # 唯讀整合 tw-macro-pulse（水溫 + 25 次題材 + 明日純隔日沖高危名單）
     pulse_banner, sub_meta, stock_to_subs, dump_watch_map, pulse_date = load_macro_pulse_data(pulse_dir)
 
     # 選股主站唯讀即時股價/漲跌幅/RS
@@ -1994,7 +2615,7 @@ def build_all(
         if (cf.get("date") or "") >= recent_conf_cutoff:
             recent_conf_codes.add(c)
 
-    # 官方月營收交叉校驗自結 EPS span_months（1→2）
+    # 官方月營收交叉校驗自結 EPS span_months（1→2）＋ 累積輕量歷史自結快照檔（v2.1）
     seps_checked_all: list[dict[str, Any]] = []
     seps_by_code: dict[str, list[dict[str, Any]]] = {}
     for se in self_eps_all:
@@ -2004,10 +2625,23 @@ def build_all(
             seps_checked_all.append(checked)
             seps_by_code.setdefault(c, []).append(checked)
 
-    # 讀取 tw-backtest-lab 4+ 年每週股價與分割/減資事件
+    se_hist_path = raw_dir / "self_eps_history.json.gz"
+    se_hist_existing = (load_gz_json(se_hist_path, default={}) or {}).get("stocks") or {}
+    se_hist_stocks = update_self_eps_history(se_hist_existing, seps_checked_all, max_per_stock=4)
+    if se_hist_stocks:
+        atomic_write_gz_if_changed(
+            se_hist_path,
+            {"schema_version": 1, "updated_at": now_tw_iso(), "stocks": se_hist_stocks},
+        )
+
+    # 讀取 tw-backtest-lab 4+ 年每週股價、近 60 日日 K（供 CB 130% 連續天數）與分割/除權息事件
     print("[build] 載入 tw-backtest-lab 歷史日 K 與 corp_actions.json...")
-    week_dates, weekly_closes, split_factors, lab_latest = load_lab_weekly_and_splits(lab_dir, months_back=50)
+    recent_daily_closes: dict[str, list[tuple[str, float]]] = {}
+    week_dates, weekly_closes, split_factors, lab_latest = load_lab_weekly_and_splits(
+        lab_dir, months_back=50, recent_daily_out=recent_daily_closes,
+    )
     lab_date = week_dates[-1] if week_dates else ""
+    recent_ex_div_by_code = _load_recent_ex_div_events(lab_dir, ref_date_str, window_days=30)
     print(f"[build] 已載入 {len(week_dates)} 週（{week_dates[0] if week_dates else '-'} ~ {lab_date or '-'}），涵蓋 {len(weekly_closes)} 檔")
 
     # 上游資料新鮮度檢核（落後超過 4 天寫出警告）
@@ -2062,6 +2696,7 @@ def build_all(
         par_val = float(meta.get("par_val", 10.0) if meta.get("par_val") is not None else 10.0)
         par_label = meta.get("par_label", "10元")
         issue_shares = int(meta.get("issue_shares") or 0)
+        biz_txt = (biz_profiles.get(code) or {}).get("biz") or ""
 
         # 最新收盤價優先序：screener -> BWIBBU_d -> lab latest
         cur_close = sc.get("close") or dv.get("close") or (lab_latest.get(code)[1] if code in lab_latest else None)
@@ -2139,6 +2774,7 @@ def build_all(
                 "surprise_tag": s_tag,
             })
         ss_api_code = surprise_to_api_code(seps_list[0]["surprise_tag"]) if seps_list else 0
+        sei = evaluate_self_eps_integrity(se_hist_stocks.get(code), decum["by_key"])
 
         verdict, reasons = classify_verdict(
             rev_m,
@@ -2152,11 +2788,21 @@ def build_all(
             par_val=par_val,
         )
 
-        # v2.0 深度資產負債（存貨 vs 合約負債＋真 FCF）
+        # v2.1 四類產業防呆矩陣（含金融業 C 類免責標示與營建豁免）
         latest_q_rev = sq_list[-1].get("rev") if sq_list else None
-        dbs = None if is_fin else evaluate_deep_bs(
-            code, ind_code, latest_q_global, prev_q_global, deep_cache_stocks,
-            latest_q_rev, rev_m.get("yoy_3m"), rev_m.get("yoy"),
+        dbs = evaluate_deep_bs(
+            code,
+            ind_code,
+            latest_q_global,
+            prev_q_global,
+            deep_cache_stocks,
+            latest_q_rev,
+            rev_m.get("yoy_3m"),
+            rev_m.get("yoy"),
+            biz=biz_txt,
+            name=name,
+            sq_by_key=decum["by_key"],
+            latest_annual=latest_ann_by_code.get(code),
         )
 
         # v2.0 5 年股利配息穩定度（年度還原 EPS 由季報加總或 TTM 推估）
@@ -2170,11 +2816,28 @@ def build_all(
                 ann_eps_by_yr[y_k] = round(sum(vals), 2)
         div_sum = build_dividends_summary(code, par_val, div_by_code_yr, board_div_by_code, ca_div_by_code_yr, ann_eps_by_yr)
 
-        # v2.0 CB 與近期現金增資撥券警報
-        dil = evaluate_dilution(code, cur_close, river.get("mcap_yi"), ref_date_str, cbs_by_code, spos_by_code)
+        # v2.1 CB 三重動態雷達（消化率／除權息防呆／130% 強制贖回）與近期現增撥券警報
+        dil = evaluate_dilution(
+            code,
+            cur_close,
+            river.get("mcap_yi"),
+            ref_date_str,
+            cbs_by_code,
+            spos_by_code,
+            daily_closes=recent_daily_closes.get(code),
+            recent_ex_divs=recent_ex_div_by_code.get(code),
+        )
         if dil:
-            if dil["cbh"]:
-                top_cb = next((x for x in dil["cb"] if x[5] == 1), dil["cb"][0])
+            if dil["cbh"] or dil.get("r130", 0) >= 1:
+                def _cb_prio(x: list[Any]) -> tuple[int, int, int, float]:
+                    fl_v = int(x[9]) if len(x) > 9 else 0
+                    return (
+                        1 if (fl_v & 16) else 0,
+                        1 if (fl_v & 2) else 0,
+                        1 if (fl_v & 8) else (1 if x[5] == 1 else 0),
+                        float(x[1] or 0.0),
+                    )
+                top_cb = max(dil["cb"], key=_cb_prio)
                 active_cb_hot_feed.append({
                     "c": code,
                     "n": name,
@@ -2185,6 +2848,12 @@ def build_all(
                     "mpx": top_cb[3],
                     "px": sanitize_finite(cur_close, 2),
                     "vd": VERDICT_CODE_TO_INT[verdict],
+                    "cpct": top_cb[7] if len(top_cb) > 7 else None,
+                    "s130": dil.get("s130", 0),
+                    "r130": dil.get("r130", 0),
+                    "hvy": dil.get("cb_heavy", 0),
+                    "ex": dil.get("cb_ex", 0),
+                    "note": dil.get("cb_note", ""),
                 })
             for sp_it in dil["spo"]:
                 upcoming_spo_feed.append({
@@ -2199,6 +2868,9 @@ def build_all(
                     "sh": sp_it["sh"],
                     "vd": VERDICT_CODE_TO_INT[verdict],
                 })
+
+        # v2.1 菁英標竿分級（四道門檻：strong_growth + 營收加速度 + 三率驗證 + 排雷乾淨）
+        is_elite = evaluate_elite_leader(verdict, rev_m, decum["by_key"], latest_q, risks, dil)
 
         # 精準化 UI 分割/大配股還原徽章
         major_split_badge = bool(is_flex_par or ptl)
@@ -2227,8 +2899,13 @@ def build_all(
                 elif b["gm"] < a["gm"] and b["om"] < a["om"] and b["nm"] < a["nm"]:
                     rates_dir = -1
 
-        biz_txt = (biz_profiles.get(code) or {}).get("biz") or ""
-        dl_flag = (1 if (dil and dil["cbh"]) else 0) | (2 if (dil and dil["sph"]) else 0) | (4 if (dil and dil["cby"] > 0 and not dil["cbh"]) else 0)
+        dl_flag = (
+            (1 if (dil and dil["cbh"]) else 0)
+            | (2 if (dil and dil["sph"]) else 0)
+            | (4 if (dil and dil["cby"] > 0 and not dil["cbh"]) else 0)
+            | (8 if (dil and dil.get("cb_heavy")) else 0)
+            | (16 if (dil and dil.get("r130", 0) >= 1) else 0)
+        )
         rec = {
             "code": code,
             "name": name,
@@ -2257,8 +2934,10 @@ def build_all(
             "risks": risks,
             "verdict": verdict,
             "verdict_i": VERDICT_CODE_TO_INT[verdict],
+            "elite_leader": is_elite,
             "reasons": reasons,
             "seps": seps_list[:4],
+            "sei": sei,
             "ss_code": ss_api_code,
             "dbs": dbs,
             "div": div_sum,
@@ -2319,27 +2998,36 @@ def build_all(
             "peers": [[m["code"], m["name"], m["verdict_i"], m["latest_q"].get("gm"), m["rev_m"].get("yoy_3m"), m["river"]["pctile"]] for m in top_mems],
         }
 
-    # 第三階段：首頁欄式索引 data/fundamental_index.json（嚴格 < 450 KB raw）
+    # 第三階段：首頁欄式索引 data/fundamental_index.json（嚴格 < 450 KB raw；新增極簡短鍵 el）
     idx_cols = [
         "c", "n", "m", "i", "fx", "px", "chg", "mc", "rs",
         "vd", "ry", "rm", "y3", "acc", "hi", "nt",
         "gm", "om", "nm", "rd", "eps",
         "vm", "vn", "vp", "bm", "pl", "se", "cf",
-        "ss", "db", "dl",
+        "ss", "db", "dl", "el",
     ]
     idx_rows: list[list[Any]] = []
     verdict_counts = {k: 0 for k in VERDICT_CODE_TO_INT}
+    elite_cnt = 0
     deep_bs_cnt = 0
     cb_cnt = 0
+    cb_heavy_cnt = 0
+    cb_130_cnt = 0
     spo_cnt = 0
     for code in all_codes:
         r = records[code]
         verdict_counts[r["verdict"]] += 1
+        if r["elite_leader"]:
+            elite_cnt += 1
         db_code = r["dbs"]["c"] if r["dbs"] else 0
         if db_code:
             deep_bs_cnt += 1
         if r["dil"] and r["dil"]["cby"] > 0:
             cb_cnt += 1
+        if r["dil"] and r["dil"].get("cb_heavy"):
+            cb_heavy_cnt += 1
+        if r["dil"] and r["dil"].get("r130", 0) >= 1:
+            cb_130_cnt += 1
         if r["dil"] and r["dil"]["sph"]:
             spo_cnt += 1
         lq = r["latest_q"]
@@ -2377,6 +3065,7 @@ def build_all(
             r["ss_code"],
             db_code,
             r["dl_flag"],
+            1 if r["elite_leader"] else 0,
         ])
 
     rev_notes_preview = {
@@ -2404,6 +3093,7 @@ def build_all(
         "subthemes": idx_subthemes,
         "stats": {
             **verdict_counts,
+            "elite_leader": elite_cnt,
             "self_eps_cnt": len(seps_checked_all),
             "insider_sell_cnt": sum(1 for t in transfers if t.get("is_sell")),
             "high_pledge_cnt": sum(1 for c in all_codes if records[c]["risks"]["pledge_pct"] >= 50),
@@ -2413,6 +3103,8 @@ def build_all(
             "deep_bs_red_cnt": sum(1 for c in all_codes if records[c]["dbs"] and records[c]["dbs"]["c"] == 3),
             "cb_cnt": cb_cnt,
             "cb_hot_cnt": len(active_cb_hot_feed),
+            "cb_heavy_cnt": cb_heavy_cnt,
+            "cb_130_cnt": cb_130_cnt,
             "spo_cnt": spo_cnt,
         },
         "industries": sorted(
@@ -2436,7 +3128,7 @@ def build_all(
     index_written, index_size = atomic_write_if_changed(out_dir / "fundamental_index.json", index_payload)
     assert index_size < LIMIT_INDEX_BYTES, f"fundamental_index.json 超過 450 KB: {index_size}"
 
-    # 第四階段：跨站唯讀 API v2.0 data/api/fundamental_api.json（100% 向下相容前 4 欄，嚴格 < 50 KB）
+    # 第四階段：跨站唯讀 API v2.0 data/api/fundamental_api.json（100% 向下相容前 5 欄，嚴格 < 50 KB）
     ruler_digit = {"PE": 0, "PB": 1, "PSR": 2}
     api_s: dict[str, list[Any]] = {}
     for code in all_codes:
@@ -2466,7 +3158,7 @@ def build_all(
     api_written, api_size = atomic_write_if_changed(out_dir / "api" / "fundamental_api.json", api_payload)
     assert api_size < LIMIT_API_BYTES, f"fundamental_api.json 超過 50 KB: {api_size}"
 
-    # 第五階段：速報動態檔 v2.0 data/alerts_feed.json（< 120 KB raw）
+    # 第五階段：速報動態檔 v2.1 data/alerts_feed.json（< 120 KB raw）
     conf_feed = []
     conf_cut_lo = (ref_dt - timedelta(days=30)).isoformat()
     conf_cut_hi = (ref_dt + timedelta(days=45)).isoformat()
@@ -2517,7 +3209,7 @@ def build_all(
             last_q_key_v = rc["decum"]["quarters"][-1].get("q", "")
         sm = int(s.get("span_months") or 1)
         s_tag, est_q = classify_self_eps_surprise(s.get("eps"), last_q_eps_v, span_months=sm)
-        seps_feed.append({
+        se_entry: dict[str, Any] = {
             **s,
             "est_q_eps": sanitize_finite(est_q, 2),
             "last_q_eps": sanitize_finite(last_q_eps_v, 2),
@@ -2526,9 +3218,15 @@ def build_all(
             "vd": rc["verdict_i"] if rc else 3,
             "bm": rc["risks"]["bitmask"] if rc else 0,
             "ind": rc["ind_code"] if rc else "20",
-        })
+        }
+        if rc and rc.get("sei"):
+            se_entry["sei"] = rc["sei"]
+        seps_feed.append(se_entry)
 
-    active_cb_hot_feed.sort(key=lambda x: (x["dil"] or 0, x["yi"] or 0), reverse=True)
+    active_cb_hot_feed.sort(
+        key=lambda x: (x.get("r130", 0), x.get("hvy", 0), x["dil"] or 0, x["yi"] or 0),
+        reverse=True,
+    )
     upcoming_spo_feed.sort(key=lambda x: (0 if x["days"] >= 0 else 1, abs(x["days"])))
 
     alerts_payload = {
@@ -2539,7 +3237,7 @@ def build_all(
         "insider_sells": sell_feed,
         "conferences": conf_feed,
         "upcoming_spo": upcoming_spo_feed[:35],
-        "active_cb_hot": active_cb_hot_feed[:40],
+        "active_cb_hot": active_cb_hot_feed[:45],
     }
     while True:
         al_sz = len(json.dumps(alerts_payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
@@ -2685,10 +3383,24 @@ def build_all(
                 "cf": r["confs"][:3],
                 "se": r["seps"][:3],
             }
+            if r["elite_leader"]:
+                item_obj["el"] = 1
+            if r["sei"]:
+                item_obj["sei"] = r["sei"]
             if r["ref"]:
                 item_obj["ref"] = r["ref"]
             if r["dbs"]:
-                item_obj["dbs"] = r["dbs"]
+                dbs_obj = r["dbs"]
+                if dbs_obj.get("cls") == "C":
+                    item_obj["dbs"] = {
+                        "c": 0,
+                        "cls": "C",
+                        "qk": dbs_obj.get("qk", ""),
+                        "l": dbs_obj["l"],
+                        "d": dbs_obj["d"],
+                    }
+                else:
+                    item_obj["dbs"] = dbs_obj
             if r["div"]:
                 item_obj["div"] = r["div"]
             if r["dil"]:
@@ -2743,12 +3455,16 @@ def build_all(
         "max_bucket_bytes": max_bucket_size,
         "total_bucket_bytes": total_bucket_bytes,
         "strong_growth": verdict_counts["strong_growth"],
+        "elite_leader": elite_cnt,
         "deep_bs_cnt": deep_bs_cnt,
         "cb_cnt": cb_cnt,
+        "cb_heavy_cnt": cb_heavy_cnt,
+        "cb_130_cnt": cb_130_cnt,
         "spo_cnt": spo_cnt,
     }
     print(
-        f"[build] 完成 v2.0：{len(all_codes)} 檔 (strong_growth={verdict_counts['strong_growth']}, dbs={deep_bs_cnt}, cb={cb_cnt}, spo={spo_cnt}) | "
+        f"[build] 完成 v2.1：{len(all_codes)} 檔 (strong_growth={verdict_counts['strong_growth']}, elite_leader={elite_cnt}, "
+        f"dbs={deep_bs_cnt}, cb={cb_cnt}, cb_heavy={cb_heavy_cnt}, cb_130={cb_130_cnt}, spo={spo_cnt}) | "
         f"index={index_size/1024:.1f}KB (limit 450) | "
         f"api={api_size/1024:.1f}KB (limit 50) | "
         f"alerts={alerts_size/1024:.1f}KB (limit 120) | "
@@ -2759,7 +3475,7 @@ def build_all(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="建置 tw-fundamental-lab v2.0 靜態分層 JSON 資料檔")
+    ap = argparse.ArgumentParser(description="建置 tw-fundamental-lab v2.1 靜態分層 JSON 資料檔")
     ap.add_argument("--raw-dir", default="data/raw")
     ap.add_argument("--lab-dir", default="/tmp/_ext/lab", help="tw-backtest-lab 本地目錄（唯讀）")
     ap.add_argument("--screener-dir", default="", help="tw-stock-screener 本地目錄（唯讀）")

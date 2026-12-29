@@ -945,5 +945,209 @@ class TestV20Upgrades(unittest.TestCase):
         self.assertEqual((fl >> 6) & 3, 2)
 
 
+class TestV21Upgrades(unittest.TestCase):
+    def test_elite_leader_all_four_gates(self) -> None:
+        rev_ok = {"yoy": 32.0, "yoy_3m": 28.0, "yoy_12m": 18.0, "hi_months": 6}
+        sq_ok = {
+            "2025-Q3": {"gm": 40.0, "om": 20.0},
+            "2026-Q3": {"gm": 42.0, "om": 21.0},
+        }
+        lq_ok = {"qk": "2026-Q3", "gm": 42.0, "om": 21.0}
+        rk_clean = {"bitmask": 0}
+        dil_clean = {"cb_heavy": 0, "spo": [{"days": 20}]}
+        # 全過關
+        self.assertTrue(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_ok, lq_ok, rk_clean, dil_clean))
+        # Gate A：非 strong_growth 不可入選
+        self.assertFalse(bf.evaluate_elite_leader("turnaround", rev_ok, sq_ok, lq_ok, rk_clean, dil_clean))
+        # Gate B：yoy < 25 淘汰；或 yoy >= 25 且創 12 月新高即使 y3 <= y12 仍過關
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", {**rev_ok, "yoy": 24.9}, sq_ok, lq_ok, rk_clean, dil_clean))
+        self.assertTrue(bf.evaluate_elite_leader("strong_growth", {"yoy": 30.0, "yoy_3m": 20.0, "yoy_12m": 25.0, "hi_months": 12}, sq_ok, lq_ok, rk_clean, dil_clean))
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", {"yoy": 30.0, "yoy_3m": 20.0, "yoy_12m": 25.0, "hi_months": 5}, sq_ok, lq_ok, rk_clean, dil_clean))
+        # Gate C：毛利與營益皆衰退淘汰；毛利升但營益惡化 > 2pp（流血衝營收）淘汰
+        sq_bleed = {"2025-Q3": {"gm": 40.0, "om": 20.0}, "2026-Q3": {"gm": 41.0, "om": 17.5}}
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_bleed, {"qk": "2026-Q3", "gm": 41.0, "om": 17.5}, rk_clean, dil_clean))
+        sq_both_dn = {"2025-Q3": {"gm": 40.0, "om": 20.0}, "2026-Q3": {"gm": 39.5, "om": 19.5}}
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_both_dn, {"qk": "2026-Q3", "gm": 39.5, "om": 19.5}, rk_clean, dil_clean))
+        # Gate D：任一紅燈、CB 倒貨重壓、或 14 日內現增撥券皆淘汰
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_ok, lq_ok, {"bitmask": 4}, dil_clean))
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_ok, lq_ok, rk_clean, {"cb_heavy": 1, "spo": []}))
+        self.assertFalse(bf.evaluate_elite_leader("strong_growth", rev_ok, sq_ok, lq_ok, rk_clean, {"cb_heavy": 0, "spo": [{"days": 7}]}))
+
+    def test_deep_bs_four_class_industry_matrix(self) -> None:
+        # 產業分流確認
+        self.assertEqual(bf.classify_deep_bs_industry("17", name="富邦金"), "C")
+        self.assertEqual(bf.classify_deep_bs_industry("14", name="興富發"), "A")
+        self.assertEqual(bf.classify_deep_bs_industry("05", biz="自動化設備"), "A")
+        self.assertEqual(bf.classify_deep_bs_industry("31", biz="半導體自動化設備製造"), "A")
+        self.assertEqual(bf.classify_deep_bs_industry("28", biz="自動化設備用連接器零組件"), "B")
+        self.assertEqual(bf.classify_deep_bs_industry("24", biz="積體電路設計"), "B")
+        self.assertEqual(bf.classify_deep_bs_industry("29", biz="電子零組件通路代理"), "D")
+
+        # C 類（金融）：無快取也回傳 c=0 豁免，不亮任何假燈
+        fin_res = bf.evaluate_deep_bs("2881", "17", "2026-Q3", "2026-Q2", {}, 1_000_000, 10.0, 10.0, name="富邦金")
+        self.assertEqual(fin_res["cls"], "C")
+        self.assertEqual(fin_res["c"], 0)
+        self.assertIn("不適用存貨／合約負債模型", fin_res["l"])
+
+        # A 類（營建 14）：高存貨豁免製造業塞貨紅燈
+        con_cache = {"2542": {
+            "bs": {
+                "2026-Q2": {"inv": 50_000_000, "cl_tot": 2_000_000, "has_cl_line": True},
+                "2026-Q3": {"inv": 80_000_000, "cl_tot": 1_800_000, "has_cl_line": True},
+            },
+            "cf": {"2026-Q3": {"ocf_ytd": -500_000, "capex_ytd": -100_000}},
+        }}
+        con_res = bf.evaluate_deep_bs("2542", "14", "2026-Q3", "2026-Q2", con_cache, 5_000_000, -10.0, -20.0)
+        self.assertEqual(con_res["cls"], "A")
+        self.assertNotEqual(con_res["c"], 3)
+        self.assertIn("豁免", con_res["l"])
+
+        # B 類（IC 設計 24）：連續 2 季剪刀差惡化且 > +25% → 庫存塞車警戒
+        ic_bad_cache = {"2454": {
+            "bs": {
+                "2025-Q2": {"inv": 100_000}, "2025-Q3": {"inv": 100_000},
+                "2026-Q2": {"inv": 130_000}, "2026-Q3": {"inv": 160_000},
+            },
+            "cf": {"2026-Q3": {"ocf_ytd": 200_000, "capex_ytd": -50_000}},
+        }}
+        sq_ic_bad = {
+            "2025-Q2": {"rev": 100_000}, "2025-Q3": {"rev": 100_000},
+            "2026-Q2": {"rev": 115_000}, "2026-Q3": {"rev": 110_000},
+        }
+        # Q2 gap = +30 - +15 = +15; Q3 gap = +60 - +10 = +50 (> +25 and worsening)
+        ic_bad = bf.evaluate_deep_bs("2454", "24", "2026-Q3", "2026-Q2", ic_bad_cache, 110_000, 10.0, 10.0, sq_by_key=sq_ic_bad)
+        self.assertEqual(ic_bad["cls"], "B")
+        self.assertEqual(ic_bad["c"], 3)
+        self.assertEqual(ic_bad["l"], "⚠️ 庫存塞車警戒")
+        self.assertEqual(ic_bad["pgap"], 15.0)
+        self.assertEqual(ic_bad["gap"], 50.0)
+
+        # B 類：僅 1 季可算 YoY 且剪刀差 > +35% → 溫和黃燈不報錯
+        ic_1q_cache = {"9991": {"bs": {"2025-Q3": {"inv": 100_000}, "2026-Q3": {"inv": 160_000}}, "cf": {}}}
+        sq_1q = {"2025-Q3": {"rev": 100_000}, "2026-Q3": {"rev": 110_000}}  # gap = +50%
+        ic_1q = bf.evaluate_deep_bs("9991", "24", "2026-Q3", "2026-Q2", ic_1q_cache, 110_000, 10.0, 10.0, sq_by_key=sq_1q)
+        self.assertEqual(ic_1q["c"], 2)
+        self.assertEqual(ic_1q.get("w"), 1)
+        self.assertIn("僅1季YoY", ic_1q["l"])
+
+        # B 類：存貨升但營收同步高成長（gap <= +15% 且 rev >= 15%）→ 積極備料衝出貨
+        ic_bull_cache = {"2330": {"bs": {"2025-Q3": {"inv": 100_000}, "2026-Q3": {"inv": 125_000}}, "cf": {}}}
+        sq_bull = {"2025-Q3": {"rev": 100_000}, "2026-Q3": {"rev": 130_000}}  # gap = -5%
+        ic_bull = bf.evaluate_deep_bs("2330", "24", "2026-Q3", "2026-Q2", ic_bull_cache, 130_000, 30.0, 30.0, sq_by_key=sq_bull)
+        self.assertEqual(ic_bull["c"], 1)
+        self.assertEqual(ic_bull["l"], "📦 積極備料衝出貨")
+
+        # D 類（通路 29）：改以年報週轉天數＋真 FCF 為主，不硬套合約負債接單燈
+        dist_cache = {"3036": {
+            "bs": {"2026-Q2": {"inv": 100_000, "cl_tot": 20_000, "has_cl_line": True}, "2026-Q3": {"inv": 110_000, "cl_tot": 40_000, "has_cl_line": True}},
+            "cf": {"2026-Q3": {"ocf_ytd": 300_000, "capex_ytd": -50_000}},
+        }}
+        dist_res = bf.evaluate_deep_bs("3036", "29", "2026-Q3", "2026-Q2", dist_cache, 100_000, 20.0, 20.0, latest_annual=[2025, 10.0, 60.0, 49.0, 68.0])
+        self.assertEqual(dist_res["cls"], "D")
+        self.assertEqual(dist_res["c"], 2)
+        self.assertEqual(dist_res["id"], 68.0)
+        self.assertEqual(dist_res["ad"], 49.0)
+        self.assertEqual(dist_res["fcf"], 2.5)
+
+    def test_cb_triple_dynamic_radar(self) -> None:
+        # 1. 已轉換 > 70% 降級賣壓警告
+        cb_dig = {"3037": [{"bond_code": "30371", "issue_yi": 10.0, "out_yi": 2.0, "conv_px": 100.0, "cb_px": 150.0, "conv_start": "2026-01-01"}]}
+        res_dig = bf.evaluate_dilution("3037", 140.0, 50.0, "2026-12-28", cb_dig, {})
+        self.assertEqual(res_dig["cbh"], 0)
+        self.assertEqual(res_dig["cb_heavy"], 0)
+        self.assertIn("CB 大多已轉換（餘額剩 20%）", res_dig["cb_note"])
+        self.assertEqual(res_dig["cb"][0][7], 80.0)
+
+        # 2. 高套利區且餘額 > 50% 升級倒貨重壓
+        cb_hvy = {"6190": [{"bond_code": "61904", "issue_yi": 10.0, "out_yi": 8.0, "conv_px": 40.0, "cb_px": 135.0, "conv_start": "2026-01-01"}]}
+        res_hvy = bf.evaluate_dilution("6190", 56.0, 80.0, "2026-12-28", cb_hvy, {})
+        self.assertEqual(res_hvy["cb_heavy"], 1)
+        self.assertEqual(res_hvy["cbh"], 1)
+        self.assertIn("潛在轉換倒貨重壓", res_hvy["cb_note"])
+
+        # 3. 除權息近 30 日落差 > 3% 防呆
+        ex_ev = [{"date": "2026-12-15", "pre_close": 100.0, "cash_div": 6.0, "stock_div": 0.0, "ref_price": 94.0}]
+        cb_ex = {"8299": [{"bond_code": "82991", "issue_yi": 10.0, "out_yi": 8.0, "conv_px": 100.0, "cb_px": 108.0, "conv_start": "2026-01-01", "chg_date": ""}]}
+        res_ex = bf.evaluate_dilution("8299", 106.0, 200.0, "2026-12-28", cb_ex, {}, recent_ex_divs=ex_ev)
+        self.assertEqual(res_ex["cb_ex"], 1)
+        self.assertEqual(res_ex["cb_note"], "除權息轉換價校準中")
+        self.assertEqual(res_ex["cb_heavy"], 0)  # 免疫未校準轉換價假套利觸發
+
+        # 4. 130% 強制贖回雷達（未滿 3 個月鎖定期 = 0；18 日逼近；30 日觸發）
+        days_30 = [(f"2026-11-{d:02d}", 135.0) for d in range(1, 31)]
+        self.assertEqual(bf.compute_cb_130_streak(days_30, 100.0, "2026-12-15", "2026-12-01"), 0)
+        days_18 = [("2026-10-01", 120.0)] + [(f"2026-11-{d:02d}", 131.0) for d in range(1, 19)]
+        res_18 = bf.evaluate_dilution("6190", 131.0, 100.0, "2026-11-20", {"6190": [{"bond_code": "61904", "issue_yi": 10.0, "out_yi": 4.0, "conv_px": 100.0, "cb_px": 132.0, "conv_start": "2026-01-01"}]}, {}, daily_closes=days_18)
+        self.assertEqual(res_18["s130"], 18)
+        self.assertEqual(res_18["r130"], 1)
+        self.assertIn("逼近 130% 贖回條款（已連 18/30 日）", res_18["cb_note"])
+
+        res_30 = bf.evaluate_dilution("4979", 135.0, 100.0, "2026-12-01", {"4979": [{"bond_code": "49791", "issue_yi": 10.0, "out_yi": 6.0, "conv_px": 100.0, "cb_px": 140.0, "conv_start": "2026-01-01"}]}, {}, daily_closes=days_30)
+        self.assertEqual(res_30["s130"], 30)
+        self.assertEqual(res_30["r130"], 2)
+        self.assertIn("觸發 130% 強制贖回警戒", res_30["cb_note"])
+
+    def test_self_eps_cross_quarter_integrity(self) -> None:
+        self.assertEqual(bf.self_eps_period_to_qk("115年11月"), "2026-Q4")
+        self.assertEqual(bf.self_eps_period_to_qk("115年07-08月"), "2026-Q3")
+        self.assertEqual(bf.self_eps_period_to_qk("115年第3季"), "2026-Q3")
+        self.assertEqual(bf.self_eps_period_to_qk("115年第三季"), "2026-Q3")
+
+        hist = {"2330": [
+            {"d": f"2026-0{i}-15", "p": f"115-0{i}", "qk": f"2026-Q{(i - 1)//3 + 1}", "sm": 1, "eps": 0.67, "est_q": 2.0}
+            for i in range(1, 5)
+        ]}
+        updated = bf.update_self_eps_history(hist, [{"code": "2330", "date": "2026-12-20", "period": "115年11月", "period_norm": "115-11", "eps": 0.8, "span_months": 1}])
+        self.assertEqual(len(updated["2330"]), 4)  # 上限 4 筆防膨脹
+        self.assertEqual(updated["2330"][0]["qk"], "2026-Q4")
+        self.assertEqual(updated["2330"][0]["est_q"], 2.4)
+
+        # 正式季報在 ±15% 內 → ✅ 自結誠信高
+        sei_ok = bf.evaluate_self_eps_integrity([{"d": "2026-09-20", "qk": "2026-Q3", "est_q": 2.0}], {"2026-Q3": {"eps": 1.80}})
+        self.assertEqual(sei_ok["s"], 1)
+        self.assertEqual(sei_ok["tag"], "✅ 自結誠信高")
+
+        # 正式季報低於自結逾 25% → ⚠️ 歷史自結曾灌水／業外撐場
+        sei_bad = bf.evaluate_self_eps_integrity([{"d": "2026-09-20", "qk": "2026-Q3", "est_q": 2.0}], {"2026-Q3": {"eps": 1.20}})
+        self.assertEqual(sei_bad["s"], -1)
+        self.assertEqual(sei_bad["tag"], "⚠️ 歷史自結曾灌水／業外撐場")
+
+        # 尚無對應正式季報 → None 靜默
+        self.assertIsNone(bf.evaluate_self_eps_integrity([{"d": "2026-12-20", "qk": "2026-Q4", "est_q": 2.4}], {"2026-Q3": {"eps": 1.80}}))
+
+    def test_tw_market_holidays_2026_2027_sync(self) -> None:
+        for hol in ("2026-12-25", "2027-01-01", "2027-02-02", "2027-02-10", "2027-09-15", "2027-10-11", "2027-12-24"):
+            self.assertIn(hol, common.TW_MARKET_HOLIDAYS)
+            self.assertFalse(common.is_tw_trading_day(hol))
+        self.assertTrue(common.is_tw_trading_day("2026-12-28"))
+        self.assertTrue(common.is_tw_trading_day("2027-02-11"))
+        self.assertFalse(common.is_tw_trading_day("2026-12-27"))  # Sunday
+
+    def test_v21_built_outputs_redlines_and_api_compat(self) -> None:
+        import struct
+        idx_path = ROOT / "data" / "fundamental_index.json"
+        api_path = ROOT / "data" / "api" / "fundamental_api.json"
+        al_path = ROOT / "data" / "alerts_feed.json"
+        if not idx_path.exists():
+            self.skipTest("data outputs not built")
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        api = json.loads(api_path.read_text(encoding="utf-8"))
+        self.assertIn("el", idx["cols"])
+        self.assertIn("elite_leader", idx["stats"])
+        self.assertEqual(idx["num_buckets"], 307)
+        self.assertLess(idx_path.stat().st_size, 450 * 1024)
+        self.assertEqual(api["cols"], ["vm", "vp", "rm", "ry", "fl"])
+        self.assertLess(api_path.stat().st_size, 50 * 1024)
+        self.assertLess(al_path.stat().st_size, 120 * 1024)
+        bfiles = sorted((ROOT / "data" / "buckets").glob("*.json"))
+        self.assertEqual(len(bfiles), 307)
+        self.assertLess(max(p.stat().st_size for p in bfiles), 120 * 1024)
+        for gz_p in (ROOT / "data" / "raw").glob("*.json.gz"):
+            raw_hdr = gz_p.read_bytes()[:8]
+            mtime = struct.unpack("<I", raw_hdr[4:8])[0]
+            self.assertEqual(mtime, 0, f"{gz_p.name} gzip mtime must be 0")
+
+
 if __name__ == "__main__":
     unittest.main()
+

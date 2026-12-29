@@ -183,7 +183,7 @@ test("21. buildPersonalEcoSummary handles empty or corrupted inputs gracefully",
   assert.deepEqual(JSON.parse(JSON.stringify(sum.riskItems)), []);
 });
 
-test("22. buildAiReportPrompt includes all v2.0 sections for 2330", () => {
+test("22. buildAiReportPrompt includes all v2.1 sections and 400-char dual-core rules for 2330", () => {
   const prompt = EX.buildAiReportPrompt(DEMO.details["2330"]);
   assert.ok(prompt.includes("2330 台積電"));
   assert.ok(prompt.includes("估值溫度計"));
@@ -192,7 +192,10 @@ test("22. buildAiReportPrompt includes all v2.0 sections for 2330", () => {
   assert.ok(prompt.includes("近 6 個月營收"));
   assert.ok(prompt.includes("近 8 季單季還原財報"));
   assert.ok(prompt.includes("四盞白話排雷燈"));
-  assert.ok(prompt.includes("320 字"));
+  assert.ok(prompt.includes("400 字以內"));
+  assert.ok(prompt.includes("【題材純度鑑定】"));
+  assert.ok(prompt.includes("【放空分析師踢館：3 個致命破綻】"));
+  assert.ok(prompt.includes("【明日操作 2 個觀察錨點】"));
 });
 
 test("23. buildAiReportPrompt includes flexible par, self-EPS, dbs, dil, and dtw", () => {
@@ -209,7 +212,7 @@ test("23. buildAiReportPrompt includes flexible par, self-EPS, dbs, dil, and dtw
   assert.ok(prompt.includes("0.42 元"));
 });
 
-test("24. demo_bundle.js contains v2.0 representative stocks with valid detail shapes", () => {
+test("24. demo_bundle.js contains v2.1 representative stocks with valid detail shapes", () => {
   assert.equal(DEMO.index.schema_version, 2);
   assert.equal(DEMO.index.num_buckets, 307);
   for (const code of ["2330", "3661", "8996", "3017", "6870", "2881", "6446", "6588", "4763"]) {
@@ -243,17 +246,17 @@ test("27. Mobile stockModal & compareModal use 100dvh flex drawer CSS", () => {
   assert.match(html, /id="compareModalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
 });
 
-test("28. v2.0 controls, version tags, and ?v=2.0 cache busting exist", () => {
+test("28. v2.1 controls, version tags, and ?v=2.1 cache busting exist", () => {
   const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
   assert.ok(linkMatch, "Missing #modalScreenerLink");
   assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
   assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
   assert.ok(html.includes('id="filterStrongRs"'));
   assert.ok(html.includes('id="sortSelect"'));
-  assert.ok(html.includes("v2.0"));
-  assert.ok(html.includes("assets/demo_bundle.js?v=2.0"));
-  assert.ok(html.includes("assets/app.js?v=2.0"));
-  assert.equal(manifest.name.includes("v2.0"), true);
+  assert.ok(html.includes("v2.1"));
+  assert.ok(html.includes("assets/demo_bundle.js?v=2.1"));
+  assert.ok(html.includes("assets/app.js?v=2.1"));
+  assert.equal(manifest.name.includes("v2.1"), true);
 });
 
 test("29. Sticky first column class present in CSS and all tables", () => {
@@ -396,5 +399,100 @@ test("45. No unexpected external mutations or github.com admin links in demo_bun
   assert.doesNotMatch(demoJs, /github\.com/i);
   assert.doesNotMatch(demoJs, /localStorage/);
 });
+
+// --- v2.1 自營級重度檢修＋30 秒實戰減法測試 ---
+
+test("46. buildVerdictStripSummary renders elite leader and clean hazard capsule", () => {
+  const vs = EX.buildVerdictStripSummary(DEMO.details["2330"]);
+  assert.equal(vs.perf.isElite, true);
+  assert.equal(vs.perf.label, "👑 業績標竿");
+  assert.ok(vs.perf.reason.length > 0);
+  assert.equal(vs.val.zone, "合理");
+  assert.equal(vs.hazards.clean, true);
+  assert.equal(vs.hazards.summaryText, "✅ 近期無明顯籌碼／財報雷");
+});
+
+test("47. buildVerdictStripSummary maps valuation percentile bands incl. >=90% 高檔勿追", () => {
+  const base = structuredClone(DEMO.details["2330"]);
+  base.val.pct = 94;
+  assert.equal(EX.buildVerdictStripSummary(base).val.zone, "高檔勿追");
+  base.val.pct = 82;
+  assert.equal(EX.buildVerdictStripSummary(base).val.zone, "偏熱");
+  base.val.pct = 18;
+  assert.equal(EX.buildVerdictStripSummary(base).val.zone, "便宜");
+  base.val.pct = null;
+  assert.equal(EX.buildVerdictStripSummary(base).val.zone, "掛牌尚短");
+});
+
+test("48. buildVerdictStripSummary prioritizes top-2 highest hazards across dtw/CB130/heavy/SPO/lights/dbs/sei", () => {
+  const risky = structuredClone(DEMO.details["8996"]);
+  risky.el = 0;
+  risky.dtw = { net: 3.1, rsn: "純隔日沖" };
+  risky.dil = { cby: 12, cbd: 5.2, cbh: 1, cb_heavy: 1, r130: 2, s130: 31, spo: [{ t: "公", d: "2027-01-05", days: 8 }] };
+  risky.rk = { bm: 12 }; // 設質 + 賣股
+  risky.dbs = { c: 3, cls: "B", l: "⚠️ 庫存塞車警戒" };
+  risky.sei = { s: -1, tag: "⚠️ 歷史自結曾灌水／業外撐場" };
+  const vs = EX.buildVerdictStripSummary(risky);
+  assert.equal(vs.hazards.clean, false);
+  assert.equal(vs.hazards.top2.length, 2);
+  assert.ok(vs.hazards.top2[0].includes("純隔日沖高危"));
+  assert.ok(vs.hazards.top2[1].includes("130%強制贖回"));
+  assert.ok(vs.hazards.summaryText.includes("（+"));
+});
+
+test("49. buildAiReportPrompt v2.1 injects elite, 4-class dbs, CB triple radar, sei, RRG, and strict rules", () => {
+  const sample = structuredClone(DEMO.details["8996"]);
+  sample.el = 0;
+  sample.ths = ["th_thermal"];
+  sample.subthemes = { th_thermal: { id: "th_thermal", name: "AI 散熱", s5: "leading", s20: "improving", chip: "法人買超" } };
+  sample.dbs = { c: 3, cls: "B", qk: "2026-Q3", l: "⚠️ 庫存塞車警戒", inv: 12.5, ar: 8.1, cl: 1.2, iq: 15, iy: 45, cp: 8, cq: -5, cy: 10, cfk: "2026-Q3", ocf: 5.0, cap: 2.0, fcf: 3.0, gap: 35.0, pgap: 15.0, d: "連2季惡化" };
+  sample.dil = { cby: 8.0, cbd: 4.5, cbh: 1, cb_heavy: 1, cb_ex: 0, s130: 25, r130: 1, cb_note: "💣 潛在轉換倒貨重壓", cb: [["89965", 8.0, 500, 140, "260101", 1, 10.0, 20.0, 25, 10]], spo: [] };
+  sample.sei = { s: 1, tag: "✅ 自結誠信高", qk: "26Q3", est: 4.2, act: 4.5, n: 1 };
+  const prompt = EX.buildAiReportPrompt(sample);
+  assert.ok(prompt.includes("AI 散熱（5日RRG:領先／20日RRG:轉強／法人買超）"));
+  assert.ok(prompt.includes("B類・製造/IC剪刀差"));
+  assert.ok(prompt.includes("+15.0% → +35.0%"));
+  assert.ok(prompt.includes("逼近130%贖回(連25/30日)"));
+  assert.ok(prompt.includes("已轉 20%"));
+  assert.ok(prompt.includes("✅ 自結誠信高"));
+  assert.ok(prompt.includes("禁止出現「注意風險」"));
+  assert.ok(prompt.includes("真受惠龍頭／二線跟風／純蹭題材"));
+});
+
+test("50. buildAiReportPrompt stays silent on missing sei and suppresses fake premium during CB ex-div", () => {
+  const sample = structuredClone(DEMO.details["2330"]);
+  delete sample.sei;
+  sample.dil = { cby: 5.0, cbd: 2.0, cbh: 0, cb_heavy: 0, cb_ex: 1, s130: 0, r130: 0, cb_note: "除權息轉換價校準中", cb: [["23301", 5.0, 1000, 110, "260101", 0, 10.0, 50.0, 0, 4]], spo: [] };
+  const prompt = EX.buildAiReportPrompt(sample);
+  assert.ok(!prompt.includes("跨季誠信標籤"));
+  assert.ok(prompt.includes("除權息轉換價校準中"));
+  assert.ok(!prompt.includes("溢價率"));
+});
+
+test("51. Homepage quick filter bar exposes #filterEliteBtn outside #advancedFiltersWrap and #kpiElite", () => {
+  assert.match(html, /id="filterEliteBtn"[^>]*aria-pressed="false"/);
+  assert.ok(html.includes('id="kpiElite"'));
+  assert.ok(html.includes('id="filterEliteCnt"'));
+  const elitePos = html.indexOf('id="filterEliteBtn"');
+  const advPos = html.indexOf('id="advancedFiltersWrap"');
+  assert.ok(elitePos > 0 && advPos > elitePos, "#filterEliteBtn must appear before #advancedFiltersWrap");
+});
+
+test("52. app.js renders #verdictStrip, 4-class DBS cards, CB triple radar, and seiBadgeHtml", () => {
+  assert.ok(appJs.includes('id="verdictStrip"'));
+  assert.ok(appJs.includes("DBS_CLASS_META"));
+  assert.ok(appJs.includes("seiBadgeHtml"));
+  assert.ok(appJs.includes("130%強制贖回"));
+  assert.ok(appJs.includes("除權息轉換價校準中"));
+});
+
+test("53. demo_bundle.js includes v2.1 el column and elite_leader stats", () => {
+  assert.ok(DEMO.index.cols.includes("el"));
+  assert.ok(typeof DEMO.index.stats.elite_leader === "number");
+  const { byCode } = EX.decodeIndexRows(DEMO.index);
+  assert.equal(byCode.get("2330").el, 1);
+  assert.equal(byCode.get("2881").el, 0);
+});
+
 
 

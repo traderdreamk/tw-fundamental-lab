@@ -1,4 +1,4 @@
-/* tw-fundamental-lab v2.0 前端邏輯（大成級旗艦版：淡旺季・存貨/合約負債・參考價・5Y股利・CB/現增・並排PK） */
+/* tw-fundamental-lab v2.1 前端邏輯（自營級重度檢修＋30秒實戰減法：業績標竿・四類產業存貨防呆・CB三重雷達・自結誠信・3秒定生死結論卡） */
 (function (root) {
   "use strict";
 
@@ -13,6 +13,13 @@
     3: { key: "steady", label: "⚖️ 穩健一般", short: "穩健", cls: "bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30" },
     4: { key: "maturing", label: "⚡ 高檔鈍化", short: "鈍化", cls: "bg-yellow-500/15 text-yellow-700 dark:text-yellow-300 border-yellow-500/30" },
     5: { key: "chip_air", label: "💨 純籌碼空氣局", short: "空氣局", cls: "bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30" },
+  };
+
+  const DBS_CLASS_META = {
+    A: { label: "A類・接單預收型", short: "接單型" },
+    B: { label: "B類・製造/IC剪刀差", short: "製造/IC" },
+    C: { label: "C類・金融業豁免", short: "金融豁免" },
+    D: { label: "D類・通路/消費服務", short: "通路/服務" },
   };
 
   const RRG_ZH = {
@@ -170,6 +177,89 @@
     return { dot: "⚪", cls: "border-slate-400/30 bg-slate-500/10 text-slate-600 dark:text-slate-300" };
   }
 
+  function buildVerdictStripSummary(d) {
+    if (!d) return null;
+    const isElite = Boolean(d.el === 1);
+    const vdMeta = Object.values(VERDICT_META).find((m) => m.key === d.vd) || VERDICT_META[3];
+    const perfLabel = isElite ? "👑 業績標竿" : (d.vd_l || vdMeta.label);
+    const perfTone = isElite
+      ? "border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-200"
+      : vdMeta.cls;
+    const perfReason = (Array.isArray(d.rsn) && d.rsn.length ? String(d.rsn[0]) : "") || (isElite ? "四道門檻全過，主升段基本面乾淨" : "詳見下方營收與三率明細");
+
+    const mode = d.val?.mode || "PE";
+    const curVal = d.val?.cur !== null && d.val?.cur !== undefined && Number.isFinite(Number(d.val.cur))
+      ? `${Number(d.val.cur).toFixed(1)}x`
+      : "—";
+    const hasPct = d.val?.pct !== null && d.val?.pct !== undefined && Number.isFinite(Number(d.val.pct));
+    const pctNum = hasPct ? Number(d.val.pct) : null;
+    let valZone = "掛牌尚短";
+    let valTone = "border-slate-300/70 dark:border-slate-700 bg-slate-500/10 text-slate-700 dark:text-slate-200";
+    if (pctNum !== null) {
+      if (pctNum < 25) {
+        valZone = "便宜";
+        valTone = "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+      } else if (pctNum < 75) {
+        valZone = "合理";
+        valTone = "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300";
+      } else if (pctNum < 90) {
+        valZone = "偏熱";
+        valTone = "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+      } else {
+        valZone = "高檔勿追";
+        valTone = "border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300";
+      }
+    }
+
+    // 彙整近 14 天高危地雷（依殺傷力優先序：隔日沖 > CB130%強制贖回 > CB倒貨重壓 > CB逼近130% > 現增撥券<=14天 > 4盞紅燈 > 存貨塞車 > 自結灌水）
+    const items = [];
+    if (d.dtw) {
+      items.push(`💣 明日09:00純隔日沖高危${d.dtw.net !== null && d.dtw.net !== undefined ? `(${d.dtw.net}億)` : ""}`);
+    }
+    if (d.dil?.r130 === 2) {
+      items.push(`🚨 CB觸發130%強制贖回(${d.dil.s130}日)`);
+    }
+    if (d.dil?.cb_heavy) {
+      items.push("💣 CB潛在轉換倒貨重壓");
+    }
+    if (d.dil?.r130 === 1) {
+      items.push(`⚡ CB逼近130%贖回(${d.dil.s130}/30日)`);
+    }
+    for (const sp of (d.dil?.spo || [])) {
+      const days = Number(sp.days);
+      if (Number.isFinite(days) && days >= -2 && days <= 14) {
+        items.push(`🎟️ 現增${sp.t === "公" ? "撥券" : "基準"}(${days >= 0 ? `剩${days}天` : `剛過${Math.abs(days)}天`})`);
+        break;
+      }
+    }
+    const bm = Number(d.rk?.bm || 0);
+    if (bm & 8) items.push("🔴 近14日內部人賣股");
+    if (bm & 4) items.push("🔴 董監高設質紅燈");
+    if (bm & 2) items.push("🔴 本業純度紅燈");
+    if (bm & 1) items.push("🔴 現金流紅燈");
+    if (bm & 16) items.push("🔴 財務壓力紅燈");
+    if (d.dbs?.c === 3 && d.dbs?.l) {
+      items.push(d.dbs.l);
+    }
+    if (d.sei?.s === -1) {
+      items.push("⚠️ 歷史自結曾灌水");
+    }
+
+    const top2 = items.slice(0, 2);
+    const clean = items.length === 0;
+    const extraCnt = items.length > 2 ? `（+${items.length - 2}項）` : "";
+    const hazardText = clean ? "✅ 近期無明顯籌碼／財報雷" : `${top2.join("；")}${extraCnt}`;
+    const hazardTone = clean
+      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+      : "border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300";
+
+    return {
+      perf: { isElite, label: perfLabel, reason: perfReason, tone: perfTone },
+      val: { mode, cur: curVal, pct: pctNum, zone: valZone, tone: valTone, headline: `${mode} ${curVal} · ${valZone}`, sub: pctNum !== null ? `4年歷史位階 ${pctNum}%` : "歷史資料尚短" },
+      hazards: { clean, items, top2, summaryText: hazardText, tone: hazardTone },
+    };
+  }
+
   function buildPersonalEcoSummary(stockByCode, watchlist, holdings) {
     const seen = new Set();
     const matched = [];
@@ -184,9 +274,9 @@
       if (item.vd === 1) strong += 1;
       else if (item.vd === 2) turn += 1;
       else if (item.vd === 5) air += 1;
-      if ((item.bm || 0) > 0 || (item.dl || 0) & 3) riskWarn += 1;
+      if ((item.bm || 0) > 0 || (item.dl || 0) & 27) riskWarn += 1;
       if (item.se || item.cf) eventHit += 1;
-      matched.push({ code, name: item.n, src, vd: item.vd, bm: item.bm || 0, dl: item.dl || 0, db: item.db || 0, se: item.se || 0, cf: item.cf || 0, ry: item.ry });
+      matched.push({ code, name: item.n, src, vd: item.vd, el: item.el || 0, bm: item.bm || 0, dl: item.dl || 0, db: item.db || 0, se: item.se || 0, cf: item.cf || 0, ry: item.ry });
     }
 
     for (const h of (Array.isArray(holdings) ? holdings : [])) {
@@ -198,7 +288,7 @@
     return {
       totalMatched: matched.length,
       strong, turn, air, riskWarn, eventHit,
-      riskItems: matched.filter((x) => x.bm > 0 || x.vd === 5 || (x.dl & 3) || x.db === 3),
+      riskItems: matched.filter((x) => x.bm > 0 || x.vd === 5 || (x.dl & 27) || x.db === 3),
       eventItems: matched.filter((x) => x.se || x.cf),
       all: matched,
     };
@@ -207,30 +297,60 @@
   function buildAiReportPrompt(d) {
     if (!d) return "";
     const lines = [];
-    lines.push(`請你扮演資深台股產業分析師，用「繁體中文、完全白話少術語」在 30 秒內幫我解讀這檔台股飆股（**${d.c} ${d.n}**，${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in}）是否具備真業績底氣、為什麼漲或跌、以及隔天操作需要注意的風險。`);
+    const vs = buildVerdictStripSummary(d);
+    const eliteTxt = d.el === 1 ? "👑 業績主升段標竿（通過四道嚴格門檻）" : "未入選業績標竿（一般分級）";
+    lines.push(`你現在是台股自營交易室的「雙核研究員」（同時兼具產業多頭專家與毒舌放空分析師視角）。請嚴格根據以下已驗證官方硬數據，幫我完成 **${d.c} ${d.n}**（${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in}）的 30 秒實戰作戰簡報：`);
     lines.push("");
-    lines.push("## 一、系統自動摘要");
-    lines.push(`- 現價：${d.px ?? "—"} 元（${formatPctSigned(d.chg, 2)}）｜市值：約 ${d.mc ?? "—"} 億｜每股面額：${d.par_l || "10元"}${d.fx ? "（⚠️ 彈性面額非10元）" : ""}`);
-    lines.push(`- 系統白話定性：**${d.vd_l || "—"}**（${(d.rsn || []).join("；")}）`);
-    lines.push(`- 估值溫度計：**${d.val?.mode || "PE"} = ${d.val?.cur ?? "—"}x**，4年歷史位階 **${d.val?.pct ?? "尚無"}%**（${d.val?.zone || "—"}）— ${d.val?.why || ""}`);
+    lines.push("## 一、基本盤、業績分級與估值溫度計");
+    lines.push(`- 現價：${d.px ?? "—"} 元（${formatPctSigned(d.chg, 2)}）｜市值：約 ${d.mc ?? "—"} 億｜RS：${d.rs ?? "—"}｜每股面額：${d.par_l || "10元"}${d.fx ? "（⚠️ 彈性面額非10元）" : ""}`);
+    lines.push(`- 系統白話定性：**${d.vd_l || "—"}**｜菁英分級：**${eliteTxt}**（${(d.rsn || []).join("；")}）`);
+    lines.push(`- 估值溫度計：**${d.val?.mode || "PE"} = ${d.val?.cur ?? "—"}x**，4年歷史位階 **${d.val?.pct ?? "尚無"}%**（${vs?.val?.zone || d.val?.zone || "—"}）— ${d.val?.why || ""}`);
     if (d.ref) {
       lines.push(`- 歷史倍數參考價區間（非目標價）：便宜 ≤ ${d.ref.p25} 元｜中軸 ${d.ref.p50} 元 (${formatPctSigned(d.ref.u50)})｜偏熱 ≥ ${d.ref.p75} 元｜警戒 ${d.ref.p90} 元 (${formatPctSigned(d.ref.u90)})${d.ref.w ? ` ⚠️ ${d.ref.w}` : ""}`);
     }
     if (d.seas && d.seas.med !== null && d.seas.med !== undefined) {
       lines.push(`- 4年同月淡旺季：**${d.seas.tag}**（歷史同月 MoM 中位 ${formatPctSigned(d.seas.med)}，今年超季節 ${d.seas.d > 0 ? "+" : ""}${d.seas.d}pp）`);
     }
-    lines.push(`- 主營業務：${d.biz || "（待補齊，請依公司名稱與產業補充說明）"}`);
-    if (d.dbs) {
-      lines.push("");
-      lines.push("## 二、存貨 vs 合約負債深度體檢 & 真自由現金流（FCF）");
-      lines.push(`- 判定：**${d.dbs.l}**（${d.dbs.qk}）— ${d.dbs.d}`);
-      lines.push(`- 存貨：${formatYiDirect(d.dbs.inv)}（QoQ ${formatPctSigned(d.dbs.iq)}／YoY ${formatPctSigned(d.dbs.iy)}）｜應收帳款：${formatYiDirect(d.dbs.ar)}`);
-      lines.push(`- 合約負債（流動+非流動）：${formatYiDirect(d.dbs.cl)}（佔季營收 ${formatNum(d.dbs.cp, 1, "%")}／QoQ ${formatPctSigned(d.dbs.cq)}／YoY ${formatPctSigned(d.dbs.cy)}）`);
-      lines.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
+    lines.push(`- 主營業務：${d.biz || "（待補齊，請依官方產業與營收備註交叉研判）"}`);
+    if (Array.isArray(d.ths) && d.ths.length) {
+      const thParts = d.ths.map((tid) => {
+        const th = d.subthemes?.[tid];
+        if (!th) return tid;
+        const r5 = RRG_ZH[String(th.s5 || "").toLowerCase()]?.label || th.s5 || "—";
+        const r20 = RRG_ZH[String(th.s20 || "").toLowerCase()]?.label || th.s20 || "—";
+        return `${th.name}（5日RRG:${r5}／20日RRG:${r20}${th.chip ? `／${th.chip}` : ""}）`;
+      });
+      lines.push(`- 所屬動能次題材 RRG：${thParts.join("；")}`);
+    } else {
+      lines.push(`- 所屬動能次題材 RRG：無對應熱門次題材（屬官方「${d.in}」）`);
     }
+
+    if (d.dbs) {
+      const clsMeta = DBS_CLASS_META[d.dbs.cls] || { label: `產業分流(${d.dbs.cls || "B"})` };
+      lines.push("");
+      lines.push("## 二、存貨 vs 合約負債深度體檢（四類產業防呆）& 真 FCF");
+      lines.push(`- 產業分流：**${clsMeta.label}**｜判定：**${d.dbs.l}**（${d.dbs.qk || ""}）— ${d.dbs.d}`);
+      if (d.dbs.cls === "C") {
+        lines.push("- 說明：金融業不適用製造業存貨與合約負債模型。");
+      } else if (d.dbs.cls === "D") {
+        lines.push(`- 年報週轉天數：銷貨 ${d.dbs.id ?? "—"} 天｜收現 ${d.dbs.ad ?? "—"} 天`);
+        lines.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
+      } else {
+        const gapTxt = d.dbs.gap !== undefined && d.dbs.gap !== null
+          ? `｜剪刀差(存貨YoY−營收YoY)：${d.dbs.pgap !== undefined && d.dbs.pgap !== null ? `${formatPctSigned(d.dbs.pgap)} → ` : ""}${formatPctSigned(d.dbs.gap)}`
+          : "";
+        lines.push(`- 存貨：${formatYiDirect(d.dbs.inv)}（QoQ ${formatPctSigned(d.dbs.iq)}／YoY ${formatPctSigned(d.dbs.iy)}）｜應收帳款：${formatYiDirect(d.dbs.ar)}${gapTxt}`);
+        lines.push(`- 合約負債（流動+非流動）：${formatYiDirect(d.dbs.cl)}（佔季營收 ${formatNum(d.dbs.cp, 1, "%")}／QoQ ${formatPctSigned(d.dbs.cq)}／YoY ${formatPctSigned(d.dbs.cy)}）`);
+        lines.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
+      }
+    }
+
     lines.push("");
-    lines.push("## 三、近 6 個月營收與官方備註自白書");
-    for (const r of (d.rev || []).slice(-6)) {
+    lines.push("## 三、近 3 個月營收動能、近 6 個月營收與官方備註原文");
+    const rev6 = (d.rev || []).slice(-6);
+    const rev3YoY = rev6.slice(-3).map((r) => `${String(r[0]).replace(/^(\d{2})(\d{2})$/, "20$1-$2")} ${formatPctSigned(r[2])}`).join(" → ");
+    lines.push(`- 近 3 個月 YoY 軌跡：${rev3YoY || "—"}（3月均 ${formatPctSigned(d.rm?.y3)} vs 12月均 ${formatPctSigned(d.rm?.y12)}｜創 ${d.rm?.hi || 0} 月高）`);
+    for (const r of rev6) {
       const ymStr = String(r[0]).replace(/^(\d{2})(\d{2})$/, "20$1-$2");
       lines.push(`- ${ymStr}：${formatYi(r[1])}｜YoY ${formatPctSigned(r[2])}｜MoM ${formatPctSigned(r[3])}`);
     }
@@ -238,6 +358,7 @@
       lines.push("- 官方月營收備註原文：");
       for (const n of d.rn.slice(0, 6)) lines.push(`  - [${n[0]}] ${n[1]}`);
     }
+
     lines.push("");
     lines.push("## 四、近 8 季單季還原財報（已防分割假虧損）");
     lines.push("| 季度 | 單季營收 | 毛利率 | 營益率 | 淨利率 | 還原EPS | 營業現金流 |");
@@ -245,26 +366,54 @@
     for (const q of (d.q || []).slice(-8)) {
       lines.push(`| ${q[0]} | ${formatYi(q[1])} | ${formatNum(q[2], 1, "%")} | ${formatNum(q[3], 1, "%")} | ${formatNum(q[4], 1, "%")} | ${formatNum(q[5], 2)} | ${formatYi(q[6])} |`);
     }
+
     lines.push("");
-    lines.push("## 五、四盞白話排雷燈與稀釋籌碼警訊");
+    lines.push("## 五、四盞白話排雷燈、CB 三重雷達、現增與隔日沖警訊");
     const rk = d.rk || {};
     lines.push(`- 現金流燈：[${rk.cash?.label || "—"}] ${rk.cash?.desc || ""}`);
     lines.push(`- 本業純度燈：[${rk.pur?.label || "—"}] ${rk.pur?.desc || ""}`);
     lines.push(`- 董監設質與賣股燈：[${rk.gov?.label || "—"}] ${rk.gov?.desc || ""}`);
     lines.push(`- 財務壓力燈：[${rk.pre?.label || "—"}] ${rk.pre?.desc || ""}`);
     if (d.dil) {
-      if (d.dil.cby > 0) lines.push(`- 流通可轉債 CB：總餘額 ${d.dil.cby} 億（約佔市值 ${formatNum(d.dil.cbd, 1, "%")}）${d.dil.cbh ? " ⚠️ 已達高轉換套利賣壓區" : ""}`);
+      if (d.dil.cby > 0) {
+        const cbTags = [];
+        if (d.dil.r130 === 2) cbTags.push(`🚨 觸發130%強制贖回(連${d.dil.s130}日)`);
+        else if (d.dil.r130 === 1) cbTags.push(`⚡ 逼近130%贖回(連${d.dil.s130}/30日)`);
+        if (d.dil.cb_heavy) cbTags.push("💣 潛在轉換倒貨重壓");
+        if (d.dil.cb_ex) cbTags.push("除權息轉換價校準中");
+        else if (!cbTags.length && d.dil.cb_note) cbTags.push(d.dil.cb_note);
+        else if (!cbTags.length && d.dil.cbh) cbTags.push("⚠️ 高轉換套利賣壓區");
+        lines.push(`- 流通可轉債 CB：總餘額 ${d.dil.cby} 億（約佔市值 ${formatNum(d.dil.cbd, 1, "%")}）${cbTags.length ? `｜${cbTags.join("；")}` : ""}`);
+        for (const item of (d.dil.cb || [])) {
+          const [bc, outYi, cpx, mpx, cs, _hot, issYi, convPct, s130, fl] = item;
+          const isEx = Boolean((fl || 0) & 4);
+          let premTxt = "";
+          if (isEx) {
+            premTxt = "｜除權息轉換價校準中";
+          } else if (mpx && cpx && d.px && cpx > 0 && d.px > 0) {
+            const parity = (Number(d.px) / Number(cpx)) * 100;
+            const prem = ((Number(mpx) - parity) / parity) * 100;
+            premTxt = `｜溢價率 ${formatPctSigned(prem, 1)}`;
+          }
+          const digTxt = convPct !== null && convPct !== undefined ? `｜已轉 ${convPct}%（餘額剩 ${(100 - Number(convPct)).toFixed(1)}%）` : "";
+          const s130Txt = s130 > 0 ? `｜130%連 ${s130}/30日` : "";
+          lines.push(`  - ${bc}：餘 ${outYi}${issYi ? `/${issYi}` : ""} 億${digTxt}｜轉換價 ${cpx ?? "—"}｜CB市價 ${mpx ?? "—"}${premTxt}${s130Txt}｜起轉 ${cs || "—"}`);
+        }
+      }
       for (const sp of (d.dil.spo || [])) {
-        lines.push(`- 近期現金增資（${sp.t}）：${sp.d}（剩 ${sp.days} 天），承銷/認購價 ${sp.p ?? "—"} 元（折溢價 ${formatPctSigned(sp.disc)}）`);
+        lines.push(`- 近期現金增資（${sp.t === "公" ? "公開申購撥券" : "原股東認購基準"}）：${sp.d}（${sp.days >= 0 ? `剩 ${sp.days} 天` : `已過 ${Math.abs(sp.days)} 天`}），承銷/認購價 ${sp.p ?? "—"} 元（折溢價 ${formatPctSigned(sp.disc)}）`);
       }
     }
     if (d.dtw) {
       lines.push(`- ⚠️ 跨站明日 09:00 純隔日沖高危名單：純隔日沖淨買 ${d.dtw.net ?? "—"} 億（${d.dtw.rsn || ""}）`);
     }
-    if ((d.se || []).length) {
+    if ((d.se || []).length || d.sei) {
       lines.push("");
-      lines.push("## 六、近期注意股自結 EPS 速報");
-      for (const s of d.se) {
+      lines.push("## 六、注意股自結 EPS 速報與歷史誠信兌現");
+      if (d.sei?.tag) {
+        lines.push(`- 跨季誠信標籤：**${d.sei.tag}**（歷史比對 ${d.sei.qk}：自結折季 ${formatNum(d.sei.est, 2)} 元 vs 正式季報 ${formatNum(d.sei.act, 2)} 元）`);
+      }
+      for (const s of (d.se || [])) {
         const spLbl = s.span_label || "單月";
         const cmpTxt = s.last_q_eps !== null && s.last_q_eps !== undefined ? `｜vs 上季 ${s.last_q_key || ""} EPS ${formatNum(s.last_q_eps, 2)} 元` : "";
         const estTxt = s.est_q_eps !== null && s.est_q_eps !== undefined ? `｜換算單季 ${formatNum(s.est_q_eps, 2)} 元` : "";
@@ -279,11 +428,13 @@
       }
     }
     lines.push("");
-    lines.push("## 請用以下結構回覆（總長不超過 320 字）：");
-    lines.push("1. **這家公司一句話白話講清楚在做什麼、賺誰的錢？**");
-    lines.push("2. **近期這波股價與營收（含淡旺季/合約負債）背後最可能炒作的催化劑？**");
-    lines.push("3. **上面數據中最值得高興的 1 個亮點 ＋ 最危險的 1 個雷點（含 CB/現增/隔日沖）？**");
-    lines.push("4. **對短線動能交易者而言，接下來 1 個月該盯緊哪個數據驗證？**");
+    lines.push("## 強制輸出規則（務必嚴格遵守）");
+    lines.push("- 語言與字數：**繁體中文（台灣股市口語）、嚴格限 400 字以內**。");
+    lines.push("- 禁語紅線：**禁止任何法說會官方空話、免責套話，禁止出現「注意風險」「審慎評估」「多方考量」等廢話**。");
+    lines.push("- 必須嚴格按照以下三段固定格式輸出：");
+    lines.push("1. **【題材純度鑑定】**：交叉比對主營業務與官方營收備註原文，明確給出「真受惠龍頭／二線跟風／純蹭題材」三選一與一句硬證據（禁止兩邊押寶）。");
+    lines.push("2. **【放空分析師踢館：3 個致命破綻】**：強制扮演空頭研究員，只針對上述財報、估值、存貨/FCF、CB/現增或籌碼數據，直接挑出 3 個最可能讓追高者套牢的具體破綻。");
+    lines.push("3. **【明日操作 2 個觀察錨點】**：列出 2 個明天盤中／盤後可直接驗證的硬條件（明確數字、價位倍數或事件日）。");
     return lines.join("\n");
   }
 
@@ -373,6 +524,7 @@
     formatValuationZone,
     formatSeasonalityBadge,
     formatRefPriceSummary,
+    buildVerdictStripSummary,
     buildPersonalEcoSummary,
     buildAiReportPrompt,
     decodeIndexRows,
@@ -380,6 +532,7 @@
     sortStockRows,
     clampSeriesForPlot,
     VERDICT_META,
+    DBS_CLASS_META,
     DEFAULT_NUM_BUCKETS,
   };
   root.__TW_FUND_EXPORTS__ = exportsObj;
@@ -397,6 +550,7 @@
     byCode: new Map(),
     bucketCache: new Map(),
     currentTab: "strong",
+    eliteOnly: false,
     currentDetail: null,
     currentRiverMode: null,
     peerMode: "official", // "official" or subtheme id
@@ -439,10 +593,13 @@
   }
 
   let toastTimer = null;
+  let lastToastMsg = "";
   function showToast(msg) {
     const box = document.getElementById("toastBox");
     if (!box) return;
-    box.textContent = msg;
+    const nextText = msg === lastToastMsg && !box.textContent.endsWith("\u00A0") ? `${msg}\u00A0` : msg;
+    lastToastMsg = msg;
+    box.textContent = nextText;
     box.style.opacity = "1";
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { box.style.opacity = "0"; }, 2200);
@@ -455,6 +612,7 @@
         return true;
       }
     } catch (_e) {}
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     try {
       const ta = document.createElement("textarea");
       ta.value = text;
@@ -465,8 +623,10 @@
       ta.select();
       const ok = document.execCommand("copy");
       document.body.removeChild(ta);
+      previousFocus?.focus({ preventScroll: true });
       return ok;
     } catch (_e) {
+      previousFocus?.focus({ preventScroll: true });
       return false;
     }
   }
@@ -595,7 +755,10 @@
     }
 
     const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const eliteCnt = st.elite_leader ?? state.rows.filter((r) => r.el === 1).length;
     setTxt("kpiTotal", `${idx.stock_count || 0}`);
+    setTxt("kpiElite", `${eliteCnt}`);
+    setTxt("filterEliteCnt", eliteCnt ? `(${eliteCnt})` : "");
     setTxt("kpiStrong", `${st.strong_growth || 0}`);
     setTxt("kpiTurn", `${st.turnaround || 0}`);
     setTxt("kpiAir", `${st.chip_air || 0}`);
@@ -625,7 +788,7 @@
     }
     el.classList.remove("hidden");
     const riskPills = sum.riskItems.slice(0, 8).map((it) =>
-      `<button type="button" data-open-code="${escHtml(it.code)}" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25 transition">${escHtml(it.code)} ${escHtml(it.name)}${it.vd === 5 ? "·空氣" : ""}${it.db === 3 ? "·塞貨" : ""}${it.dl & 2 ? "·現增" : ""}${it.dl & 1 ? "·CB熱" : ""}${it.bm ? "·雷" : ""}</button>`
+      `<button type="button" data-open-code="${escHtml(it.code)}" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25 transition">${escHtml(it.code)} ${escHtml(it.name)}${it.vd === 5 ? "·空氣" : ""}${it.db === 3 ? "·塞車" : ""}${it.dl & 2 ? "·現增" : ""}${it.dl & 16 ? "·CB130%" : it.dl & 8 ? "·CB倒貨" : it.dl & 1 ? "·CB熱" : ""}${it.bm ? "·雷" : ""}</button>`
     ).join("");
     const evPills = sum.eventItems.slice(0, 8).map((it) =>
       `<button type="button" data-open-code="${escHtml(it.code)}" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-500/25 transition">${escHtml(it.code)} ${escHtml(it.name)}${it.se ? "·自結" : ""}${it.cf ? "·法說" : ""}</button>`
@@ -655,6 +818,7 @@
       noCon: document.getElementById("filterExcludeConstruction") ? Boolean(document.getElementById("filterExcludeConstruction").checked) : true,
       strongRs: Boolean(document.getElementById("filterStrongRs")?.checked),
       noRed: Boolean(document.getElementById("filterExcludeRed")?.checked),
+      eliteOnly: Boolean(state.eliteOnly),
       sort: document.getElementById("sortSelect")?.value || "composite",
       kw: String(document.getElementById("tableFilterInput")?.value || "").trim().toLowerCase(),
     };
@@ -662,6 +826,7 @@
 
   function passesStockFilter(row, f) {
     if (!row) return false;
+    if (f.eliteOnly && row.el !== 1) return false;
     if (f.ind && row.i !== f.ind) return false;
     if (f.mkt && row.m !== f.mkt) return false;
     if (f.noCon && row.i === "14") return false;
@@ -681,18 +846,32 @@
     return `<span class="font-mono text-xs ${cls}">${n}</span>`;
   }
 
-  function verdictBadgeHtml(vdInt) {
+  function verdictBadgeHtml(vdInt, isElite = 0) {
+    if (isElite) {
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/45">👑 業績標竿</span>`;
+    }
     const m = VERDICT_META[vdInt] || VERDICT_META[3];
     return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${m.cls}">${escHtml(m.label)}</span>`;
   }
 
+  function seiBadgeHtml(sei) {
+    if (!sei || !sei.tag) return "";
+    const cls = sei.s === -1
+      ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35"
+      : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35";
+    const titleTxt = sei.qk ? `${sei.qk} 自結折季 ${sei.est} vs 正式 ${sei.act}` : "";
+    return `<span title="${escHtml(titleTxt)}" class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${cls}">${escHtml(sei.tag)}</span>`;
+  }
+
   function extraFlagPillsHtml(row) {
     const bits = [];
-    if (row.db === 1) bits.push(`<span class="px-1 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[9px] font-semibold">📦接單</span>`);
-    else if (row.db === 3) bits.push(`<span class="px-1 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[9px] font-semibold">🚨塞貨</span>`);
+    if (row.db === 1) bits.push(`<span class="px-1 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[9px] font-semibold">📦備料/接單</span>`);
+    else if (row.db === 3) bits.push(`<span class="px-1 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[9px] font-semibold">⚠️庫存塞車</span>`);
     const dl = Number(row.dl || 0);
     if (dl & 2) bits.push(`<span class="px-1 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[9px] font-semibold">現增</span>`);
-    if (dl & 1) bits.push(`<span class="px-1 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[9px] font-semibold">CB熱</span>`);
+    if (dl & 16) bits.push(`<span class="px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold">🚨CB130%</span>`);
+    if (dl & 8) bits.push(`<span class="px-1 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[9px] font-semibold">💣CB倒貨</span>`);
+    else if (dl & 1) bits.push(`<span class="px-1 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[9px] font-semibold">CB熱</span>`);
     else if (dl & 4) bits.push(`<span class="px-1 py-0.5 rounded bg-slate-500/15 text-slate-600 dark:text-slate-300 text-[9px]">CB</span>`);
     return bits.join(" ");
   }
@@ -797,7 +976,17 @@
     });
   }
 
+  function syncEliteFilterUI() {
+    const btn = document.getElementById("filterEliteBtn");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", state.eliteOnly ? "true" : "false");
+    btn.className = state.eliteOnly
+      ? "inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[30px] rounded-lg border border-amber-500 bg-amber-500 text-slate-950 font-bold shadow-sm transition whitespace-nowrap"
+      : "inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[30px] rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold transition whitespace-nowrap";
+  }
+
   function renderActiveTab() {
+    syncEliteFilterUI();
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.getAttribute("data-tab") === state.currentTab;
       btn.setAttribute("aria-selected", active ? "true" : "false");
@@ -832,7 +1021,7 @@
         const row = state.byCode.get(it.code);
         if (row) return passesStockFilter(row, f);
         if (f.kw) return `${it.code} ${it.name}`.toLowerCase().includes(f.kw);
-        return !f.ind && !f.mkt && !f.strongRs;
+        return !f.ind && !f.mkt && !f.strongRs && !f.eliteOnly;
       });
       if (cntBadge) cntBadge.textContent = `近 45 天共 ${list.length} 筆`;
       host.innerHTML = buildSelfEpsTableHtml(list);
@@ -842,23 +1031,23 @@
         const row = state.byCode.get(it.c);
         if (row) return passesStockFilter(row, f);
         if (f.kw) return `${it.c} ${it.n} ${it.topic}`.toLowerCase().includes(f.kw);
-        return !f.ind && !f.mkt && !f.strongRs;
+        return !f.ind && !f.mkt && !f.strongRs && !f.eliteOnly;
       });
       if (cntBadge) cntBadge.textContent = `近期／未來 ${list.length} 場`;
       host.innerHTML = buildConfTableHtml(list);
     } else if (state.currentTab === "risks") {
       const filterAlert = (it) => {
         const row = state.byCode.get(it.c);
-        return row ? passesStockFilter(row, { ...f, noRed: false, noCon: false }) : (!f.ind && !f.mkt && !f.strongRs);
+        return row ? passesStockFilter(row, { ...f, noRed: false, noCon: false, eliteOnly: false }) : (!f.ind && !f.mkt && !f.strongRs);
       };
       const spos = (state.alerts?.upcoming_spo || []).filter(filterAlert);
       const hotCbs = (state.alerts?.active_cb_hot || []).filter(filterAlert);
       const sells = (state.alerts?.insider_sells || []).filter(filterAlert);
       const highPl = state.rows
-        .filter((r) => (r.pl || 0) >= 35 && passesStockFilter(r, { ...f, noRed: false }))
+        .filter((r) => (r.pl || 0) >= 35 && passesStockFilter(r, { ...f, noRed: false, eliteOnly: false }))
         .sort((a, b) => (b.pl || 0) - (a.pl || 0))
         .slice(0, 60);
-      if (cntBadge) cntBadge.textContent = `現增 ${spos.length} · CB熱 ${hotCbs.length} · 賣股 ${sells.length} · 高設質 ${highPl.length}`;
+      if (cntBadge) cntBadge.textContent = `現增 ${spos.length} · CB雷達 ${hotCbs.length} · 賣股 ${sells.length} · 高設質 ${highPl.length}`;
       host.innerHTML = buildRisksTableHtml(spos, hotCbs, sells, highPl);
     }
 
@@ -890,7 +1079,7 @@
           <div class="text-[11px] ${twSignClass(r.chg)}">${formatPctSigned(r.chg, 2)}</div>
         </td>
         <td class="px-2.5 py-2.5 whitespace-nowrap">
-          <div>${verdictBadgeHtml(r.vd)}</div>
+          <div>${verdictBadgeHtml(r.vd, r.el)}</div>
           ${extras ? `<div class="mt-0.5 flex flex-wrap gap-1">${extras}</div>` : ""}
         </td>
         <td class="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -936,7 +1125,7 @@
               <input type="checkbox" data-compare-code="${escHtml(r.c)}" ${checked} aria-label="比較 ${escHtml(r.c)} ${escHtml(r.n)}" class="w-3.5 h-3.5 rounded accent-sky-500" />
             </label>
             <div>
-              <div class="font-mono font-bold text-sm">${escHtml(r.c)}</div>
+              <div class="font-mono font-bold text-sm">${escHtml(r.c)}${r.el === 1 ? ' <span class="text-[10px]">👑</span>' : ""}</div>
               <div class="text-xs text-slate-500">${escHtml(r.n)}</div>
             </div>
           </div>
@@ -975,6 +1164,7 @@
     const body = list.map((s) => {
       const spLbl = s.span_label || (s.span_months === 2 ? "雙月累計" : s.span_months === 3 ? "單季自結" : "單月");
       const spCls = s.span_months === 2 ? "bg-amber-500/20 text-amber-700 dark:text-amber-300" : s.span_months === 3 ? "bg-purple-500/20 text-purple-700 dark:text-purple-300" : "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+      const seiPill = seiBadgeHtml(s.sei);
       return `
       <tr data-open-code="${escHtml(s.code)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 cursor-pointer transition">
         <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 whitespace-nowrap">
@@ -982,7 +1172,7 @@
           <div class="text-xs text-slate-500">${escHtml(s.name)}</div>
         </td>
         <td class="px-2.5 py-2.5 whitespace-nowrap">
-          <div>${surpriseBadgeHtml(s.surprise_tag) || '<span class="text-[10px] text-slate-400">—</span>'}</div>
+          <div class="flex flex-wrap items-center gap-1">${surpriseBadgeHtml(s.surprise_tag) || '<span class="text-[10px] text-slate-400">—</span>'}${seiPill}</div>
           <div class="text-[10px] text-slate-500 font-mono mt-0.5">${s.last_q_eps !== null && s.last_q_eps !== undefined ? `vs ${escHtml(s.last_q_key || "上季")} EPS ${formatNum(s.last_q_eps, 2)} 元` : "無上季參考"}</div>
         </td>
         <td class="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -1002,7 +1192,7 @@
       <thead class="text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
         <tr>
           <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-semibold">個股</th>
-          <th class="px-2.5 py-2 font-semibold">驚喜度翻譯</th>
+          <th class="px-2.5 py-2 font-semibold">驚喜度 / 誠信</th>
           <th class="px-2.5 py-2 font-semibold text-right">自結 EPS / 折季</th>
           <th class="px-2.5 py-2 font-semibold">期間口徑 / 公告日</th>
           <th class="px-2.5 py-2 font-semibold text-right">年增率</th>
@@ -1020,6 +1210,7 @@
       const pdf = safeHttpUrl(cf.pdf);
       const vid = safeHttpUrl(cf.vid);
       const ir = safeHttpUrl(cf.ir);
+      const rowRef = state.byCode.get(cf.c);
       return `
       <tr class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-sky-500/5 transition">
         <td data-open-code="${escHtml(cf.c)}" class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2.5 cursor-pointer whitespace-nowrap">
@@ -1035,7 +1226,7 @@
           </div>
         </td>
         <td class="px-2.5 py-2.5 text-xs max-w-[340px]">${escHtml(cf.topic || "營運概況與展望")}</td>
-        <td class="px-3 py-2.5 whitespace-nowrap">${verdictBadgeHtml(cf.vd)}</td>
+        <td class="px-3 py-2.5 whitespace-nowrap">${verdictBadgeHtml(cf.vd, rowRef?.el || 0)}</td>
       </tr>`;
     }).join("");
     return `<table class="w-full text-left table-sticky">
@@ -1073,19 +1264,28 @@
     const cbHtml = hotCbs.length
       ? `<table class="w-full text-left text-xs table-sticky">
           <thead class="text-[11px] text-slate-500 border-b border-slate-200 dark:border-slate-800">
-            <tr><th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2">個股 / CB</th><th class="px-2.5 py-2 text-right">餘額(億)</th><th class="px-2.5 py-2 text-right">潛在稀釋%</th><th class="px-2.5 py-2 text-right">CB 市價</th><th class="px-2.5 py-2 text-right">發行轉換價</th><th class="px-3 py-2 text-right">現價</th></tr>
+            <tr><th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2">個股 / CB</th><th class="px-2.5 py-2">三重雷達狀態</th><th class="px-2.5 py-2 text-right">餘額(億) / 已轉</th><th class="px-2.5 py-2 text-right">CB 市價</th><th class="px-2.5 py-2 text-right">轉換價 / 現價</th><th class="px-3 py-2 text-right">130%連日</th></tr>
           </thead>
-          <tbody>${hotCbs.map((cb) => `
+          <tbody>${hotCbs.map((cb) => {
+            const tags = [];
+            if (cb.r130 === 2) tags.push(`<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">🚨 130%強制贖回</span>`);
+            else if (cb.r130 === 1) tags.push(`<span class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-800 dark:text-amber-200 text-[10px] font-bold">⚡ 逼近130%</span>`);
+            if (cb.hvy) tags.push(`<span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">💣 倒貨重壓</span>`);
+            if (cb.ex) tags.push(`<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px]">除權息校準中</span>`);
+            if (!tags.length && cb.note) tags.push(`<span class="text-[10px] text-amber-700 dark:text-amber-300">${escHtml(cb.note)}</span>`);
+            const s130Txt = cb.s130 > 0 ? `<span class="font-bold ${cb.r130 === 2 ? "text-rose-600 dark:text-rose-400" : cb.r130 === 1 ? "text-amber-600 dark:text-amber-400" : ""}">${cb.s130}/30日</span>` : "—";
+            return `
             <tr data-open-code="${escHtml(cb.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-amber-500/5 cursor-pointer">
               <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-mono font-bold whitespace-nowrap">${escHtml(cb.c)} <span class="font-sans font-normal text-slate-500">${escHtml(cb.n)}</span> <span class="text-[10px] text-amber-600 dark:text-amber-400">${escHtml(cb.bc)}</span></td>
-              <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">${cb.yi ?? "—"}</td>
-              <td class="px-2.5 py-2 text-right font-mono font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">${formatNum(cb.dil, 1, "%")}</td>
+              <td class="px-2.5 py-2 whitespace-nowrap"><div class="flex flex-wrap gap-1">${tags.join("") || '<span class="text-[10px] text-amber-600">高套利區</span>'}</div></td>
+              <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap"><div>${cb.yi ?? "—"} 億 <span class="text-[10px] text-slate-500">(稀${formatNum(cb.dil, 1, "%")})</span></div><div class="text-[10px] text-slate-500">${cb.cpct !== null && cb.cpct !== undefined ? `已轉 ${cb.cpct}%` : ""}</div></td>
               <td class="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap">${cb.mpx ?? "—"}</td>
-              <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">${cb.cpx ?? "—"}</td>
-              <td class="px-3 py-2 text-right font-mono whitespace-nowrap">${cb.px ?? "—"}</td>
-            </tr>`).join("")}
+              <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">${cb.cpx ?? "—"} / <strong>${cb.px ?? "—"}</strong></td>
+              <td class="px-3 py-2 text-right font-mono whitespace-nowrap">${s130Txt}</td>
+            </tr>`;
+          }).join("")}
           </tbody></table>`
-      : `<div class="p-4 text-xs text-slate-400">目前無觸發高轉換套利賣壓區（餘額 ≥ 市值 3% 且 CB ≥ 115 或現價高於發行轉換價 5%）之可轉債。</div>`;
+      : `<div class="p-4 text-xs text-slate-400">目前無觸發 CB 三重雷達（倒貨重壓／130% 贖回條款／高轉換套利區）之可轉債。</div>`;
 
     const sellHtml = sells.length
       ? `<table class="w-full text-left text-xs table-sticky">
@@ -1112,7 +1312,7 @@
             <tr data-open-code="${escHtml(r.c)}" class="border-b border-slate-200/60 dark:border-slate-800/70 hover:bg-amber-500/5 cursor-pointer">
               <td class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-3 py-2 font-mono font-bold whitespace-nowrap">${escHtml(r.c)} <span class="font-sans font-normal text-slate-500">${escHtml(r.n)}</span></td>
               <td class="px-2.5 py-2 text-right font-mono font-bold ${(r.pl || 0) >= 50 ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"} whitespace-nowrap">${formatNum(r.pl, 1, "%")}</td>
-              <td class="px-2.5 py-2 whitespace-nowrap">${verdictBadgeHtml(r.vd)}</td>
+              <td class="px-2.5 py-2 whitespace-nowrap">${verdictBadgeHtml(r.vd, r.el)}</td>
               <td class="px-3 py-2 whitespace-nowrap">${riskDotsHtml(r.bm)}</td>
             </tr>`).join("")}
           </tbody></table>`
@@ -1120,7 +1320,7 @@
 
     return `<div class="p-3 sm:p-4 space-y-5">
       <div><h3 class="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1.5">🎟️ 近期現金增資撥券警報（留意抽籤/認購賣壓）</h3><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${spoHtml}</div></div>
-      <div><h3 class="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1.5">⚠️ 流通可轉債（CB）高轉換套利賣壓警戒</h3><p class="text-[11px] text-slate-500 mb-1.5">註：轉換價採發行轉換價，並輔以每日實際 CB 市價 ≥ 115 元雙重校準（免疫除息調整誤差）。</p><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${cbHtml}</div></div>
+      <div><h3 class="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1.5">⚠️ 流通可轉債（CB）高轉換套利賣壓警戒（三重動態雷達）</h3><p class="text-[11px] text-slate-500 mb-1.5">整合已轉換消化率（＞70%自動降級、餘額＞50%升級倒貨重壓）、近 30 日除權息轉換價防呆，以及發行滿 3 個月 130% 強制贖回連續交易日雷達。</p><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${cbHtml}</div></div>
       <div><h3 class="text-xs font-bold text-rose-600 dark:text-rose-400 mb-1.5">🚨 近 30 天內部人申報「市場賣股」（已排除信託／贈與）</h3><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${sellHtml}</div></div>
       <div><h3 class="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1.5">🏦 董監股票質押比 ≥ 35% 警戒名單（跌深留意斷頭賣壓）</h3><div class="rounded-xl border border-slate-200/70 dark:border-slate-800 overflow-x-auto">${plHtml}</div></div>
     </div>`;
@@ -1151,7 +1351,7 @@
         <button type="button" role="option" aria-selected="${i === state.searchActiveIdx ? "true" : "false"}" data-dd-code="${escHtml(r.c)}"
                 class="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-sm hover:bg-sky-500/10 ${i === state.searchActiveIdx ? "bg-sky-500/15" : ""}">
           <span class="min-w-0 truncate"><strong class="font-mono">${escHtml(r.c)}</strong> ${escHtml(r.n)} <span class="text-[11px] text-slate-400">${r.m === "L" ? "上市" : "上櫃"}</span></span>
-          <span class="shrink-0 flex items-center gap-1.5">${verdictBadgeHtml(r.vd)}</span>
+          <span class="shrink-0 flex items-center gap-1.5">${verdictBadgeHtml(r.vd, r.el)}</span>
         </button>`).join("");
       dd.classList.remove("hidden");
       input.setAttribute("aria-expanded", "true");
@@ -1362,9 +1562,30 @@
       <span class="font-bold text-base sm:text-lg truncate">${escHtml(d.n)}</span>
     `;
 
+    const vs = buildVerdictStripSummary(d);
+    const verdictStripHtml = vs
+      ? `<section id="verdictStrip" aria-label="3 秒定生死結論卡" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div class="rounded-xl border px-3 py-2 ${vs.perf.tone}">
+            <div class="text-[10px] font-semibold opacity-75">① 業績成色</div>
+            <div class="text-sm font-extrabold mt-0.5 leading-snug">${escHtml(vs.perf.label)}</div>
+            <div class="text-[11px] opacity-90 mt-0.5 leading-snug line-clamp-2">${escHtml(vs.perf.reason)}</div>
+          </div>
+          <div class="rounded-xl border px-3 py-2 ${vs.val.tone}">
+            <div class="text-[10px] font-semibold opacity-75">② 估值水位</div>
+            <div class="text-sm font-extrabold font-mono mt-0.5 leading-snug">${escHtml(vs.val.headline)}</div>
+            <div class="text-[11px] font-mono opacity-85 mt-0.5 leading-snug">${escHtml(vs.val.sub)}</div>
+          </div>
+          <div class="rounded-xl border px-3 py-2 ${vs.hazards.tone}">
+            <div class="text-[10px] font-semibold opacity-75">③ 近 14 天地雷總檢</div>
+            <div class="text-xs sm:text-[13px] font-bold mt-0.5 leading-snug">${escHtml(vs.hazards.summaryText)}</div>
+          </div>
+        </section>`
+      : "";
+
     const metaPillsHtml = `
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${d.m === "TWSE" ? "上市" : "上櫃"} · ${escHtml(d.in)}</span>
+        ${d.el === 1 ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 font-bold">👑 業績主升段標竿</span>` : ""}
         ${d.fx ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold">⚠️ 彈性面額 ${escHtml(d.par_l)}</span>` : ""}
         ${d.spl ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">已還原分割/配股</span>` : ""}
         ${d.val?.ptl ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold">🛡️ 面額變更過渡期已鎖定舊股本</span>` : ""}
@@ -1411,12 +1632,45 @@
         </div>`
       : `<div class="text-[10px] text-slate-400 pt-1 border-t border-slate-200/70 dark:border-slate-800">（因掛牌尚短或 EPS &lt; 0.5 元等防失真紅線，不顯示參考價區間）</div>`;
 
-    // 深度存貨/合約負債 + 真 FCF 卡
-    const deepBsHtml = d.dbs
-      ? `<div class="rounded-2xl border ${d.dbs.c === 1 ? "border-sky-500/40 bg-sky-500/10" : d.dbs.c === 3 ? "border-rose-500/40 bg-rose-500/10" : "border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60"} p-4 space-y-2.5">
+    // v2.1 四類產業存貨/合約負債 + 真 FCF 深度體檢卡
+    let deepBsHtml = "";
+    if (d.dbs) {
+      const dbsCls = d.dbs.cls || "B";
+      const clsMeta = DBS_CLASS_META[dbsCls] || { label: "存貨/合約負債" };
+      const clsPill = `<span class="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-semibold">${escHtml(clsMeta.label)}</span>`;
+      if (dbsCls === "C") {
+        deepBsHtml = `<div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2 text-xs font-bold">${clsPill}<span>${escHtml(d.dbs.l)}</span></div>
+          <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-300">${escHtml(d.dbs.d)}</p>
+        </div>`;
+      } else if (dbsCls === "D") {
+        deepBsHtml = `<div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-bold">📦 活躍股深度體檢：${escHtml(d.dbs.l)} <span class="font-mono text-[10px] text-slate-500">(${escHtml(d.dbs.qk)})</span></div>
-            <span class="text-[11px] font-mono">真 FCF (${escHtml(d.dbs.cfk || d.dbs.qk)} YTD累計)：<strong class="${twSignClass(d.dbs.fcf)}">${formatYiDirect(d.dbs.fcf)}</strong></span>
+            <div class="flex flex-wrap items-center gap-1.5 text-xs font-bold">${clsPill}<span>${escHtml(d.dbs.l)}</span><span class="font-mono text-[10px] text-slate-500">(${escHtml(d.dbs.qk || "")})</span></div>
+            <span class="text-[11px] font-mono">真 FCF (${escHtml(d.dbs.cfk || d.dbs.qk || "")} YTD累計)：<strong class="${twSignClass(d.dbs.fcf)}">${formatYiDirect(d.dbs.fcf)}</strong></span>
+          </div>
+          <p class="text-xs leading-relaxed opacity-90">${escHtml(d.dbs.d)}</p>
+          <div class="grid grid-cols-3 gap-2 font-mono text-xs">
+            <div class="rounded-xl bg-white/70 dark:bg-slate-950/60 p-2"><div class="text-[10px] text-slate-500">年報銷貨天數</div><div class="font-bold">${d.dbs.id !== null && d.dbs.id !== undefined ? `${d.dbs.id} 天` : "—"}</div></div>
+            <div class="rounded-xl bg-white/70 dark:bg-slate-950/60 p-2"><div class="text-[10px] text-slate-500">年報收現天數</div><div class="font-bold">${d.dbs.ad !== null && d.dbs.ad !== undefined ? `${d.dbs.ad} 天` : "—"}</div></div>
+            <div class="rounded-xl bg-white/70 dark:bg-slate-950/60 p-2"><div class="text-[10px] text-slate-500">OCF − 資本支出</div><div class="font-bold text-[11px]">${formatYiDirect(d.dbs.ocf)} − ${formatYiDirect(d.dbs.cap)}</div></div>
+          </div>
+        </div>`;
+      } else {
+        const dbsCardTone = d.dbs.c === 1
+          ? "border-sky-500/40 bg-sky-500/10"
+          : d.dbs.c === 3
+            ? "border-rose-500/40 bg-rose-500/10"
+            : d.dbs.w === 1
+              ? "border-amber-500/40 bg-amber-500/10"
+              : "border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60";
+        const gapPill = d.dbs.gap !== undefined && d.dbs.gap !== null
+          ? `<span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${d.dbs.c === 3 ? "bg-rose-500/20 text-rose-700 dark:text-rose-300" : d.dbs.w === 1 ? "bg-amber-500/20 text-amber-800 dark:text-amber-200" : "bg-sky-500/15 text-sky-700 dark:text-sky-300"}">剪刀差 ${d.dbs.pgap !== undefined && d.dbs.pgap !== null ? `${formatPctSigned(d.dbs.pgap)} → ` : ""}${formatPctSigned(d.dbs.gap)}</span>`
+          : "";
+        deepBsHtml = `<div class="rounded-2xl border ${dbsCardTone} p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs font-bold">${clsPill}<span>${escHtml(d.dbs.l)}</span>${gapPill}<span class="font-mono text-[10px] text-slate-500">(${escHtml(d.dbs.qk || "")})</span></div>
+            <span class="text-[11px] font-mono">真 FCF (${escHtml(d.dbs.cfk || d.dbs.qk || "")} YTD累計)：<strong class="${twSignClass(d.dbs.fcf)}">${formatYiDirect(d.dbs.fcf)}</strong></span>
           </div>
           <p class="text-xs leading-relaxed opacity-90">${escHtml(d.dbs.d)}</p>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
@@ -1425,10 +1679,11 @@
             <div class="rounded-xl bg-white/70 dark:bg-slate-950/60 p-2"><div class="text-[10px] text-slate-500">應收帳款</div><div class="font-bold">${formatYiDirect(d.dbs.ar)}</div></div>
             <div class="rounded-xl bg-white/70 dark:bg-slate-950/60 p-2"><div class="text-[10px] text-slate-500">OCF − 資本支出</div><div class="font-bold text-[11px]">${formatYiDirect(d.dbs.ocf)} − ${formatYiDirect(d.dbs.cap)}</div><div class="text-[10px] text-slate-500">擴廠期 FCF 偏低屬常見</div></div>
           </div>
-        </div>`
-      : "";
+        </div>`;
+      }
+    }
 
-    // 5Y 股利 + CB / 現增卡
+    // 5Y 股利 + CB 三重動態雷達 / 現增卡
     const divRowsHtml = (d.div?.y5 || []).length
       ? `<table class="w-full text-[11px] font-mono">
           <thead class="text-slate-400 border-b border-slate-200/70 dark:border-slate-800"><tr><th class="py-1 text-left">年</th><th class="py-1 text-right">現金</th><th class="py-1 text-right">股票</th><th class="py-1 text-right">配息率</th></tr></thead>
@@ -1438,10 +1693,39 @@
 
     const dilParts = [];
     if (d.dil?.cby > 0) {
-      dilParts.push(`<div class="rounded-lg p-2 ${d.dil.cbh ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35" : "bg-amber-500/10 text-amber-800 dark:text-amber-200 border border-amber-500/25"} text-xs space-y-1">
-        <div class="font-bold">${d.dil.cbh ? "🔴 CB 高轉換賣壓警戒" : "🟡 流通可轉債（CB）發行中"}（總餘額 ${d.dil.cby} 億 / 稀釋約 ${formatNum(d.dil.cbd, 1, "%")}）</div>
-        ${(d.dil.cb || []).map(([bc, yi, cpx, mpx, cs, hot]) => `<div class="font-mono text-[10px]">${escHtml(bc)}：餘 ${yi}億 · 發行轉換價 ${cpx ?? "—"} · CB市價 ${mpx ?? "—"} · 起轉 ${escHtml(cs || "—")} ${hot ? "⚠️" : ""}</div>`).join("")}
-        <div class="text-[9.5px] opacity-80">註：轉換價顯示發行價格，搭配最新 CB 市價校準（免疫除息調整誤差）。</div>
+      const isDanger = Boolean(d.dil.r130 === 2 || d.dil.cb_heavy || d.dil.cbh);
+      const isWarn = Boolean(d.dil.r130 === 1 || d.dil.cb_ex);
+      const cbBoxCls = isDanger
+        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35"
+        : isWarn
+          ? "bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35"
+          : "bg-slate-500/10 text-slate-700 dark:text-slate-200 border border-slate-300/60 dark:border-slate-700";
+      const cbHead = d.dil.cb_note
+        ? d.dil.cb_note
+        : (d.dil.cbh ? "🔴 CB 高轉換賣壓警戒" : "🟡 流通可轉債（CB）發行中");
+      const cbBadges = [];
+      if (d.dil.r130 === 2) cbBadges.push(`<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">🚨 130%強制贖回（連${d.dil.s130}日）</span>`);
+      else if (d.dil.r130 === 1) cbBadges.push(`<span class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-800 dark:text-amber-200 text-[10px] font-bold">⚡ 逼近130%（連${d.dil.s130}/30日）</span>`);
+      if (d.dil.cb_heavy) cbBadges.push(`<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] font-bold">💣 潛在轉換倒貨重壓</span>`);
+      if (d.dil.cb_ex) cbBadges.push(`<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">除權息轉換價校準中</span>`);
+      const cbRowsHtml = (d.dil.cb || []).map((item) => {
+        const [bc, yi, cpx, mpx, cs, hot, issYi, convPct, s130, fl] = item;
+        const f = Number(fl || 0);
+        const rowTags = [];
+        if (f & 16) rowTags.push(`🚨連${s130}日≥130%`);
+        else if (f & 8) rowTags.push(`⚡連${s130}/30日≥130%`);
+        if (f & 2) rowTags.push("💣倒貨重壓");
+        else if (f & 1) rowTags.push(`已消化(剩${convPct !== null && convPct !== undefined ? Math.max(0, 100 - Number(convPct)).toFixed(0) : "—"}%)`);
+        else if (hot) rowTags.push("⚠️套利區");
+        if (f & 4) rowTags.push("除權息校準中");
+        const digTxt = convPct !== null && convPct !== undefined ? ` · 已轉 ${convPct}%` : "";
+        return `<div class="font-mono text-[10px] leading-relaxed">${escHtml(bc)}：餘 ${yi}${issYi ? `/${issYi}` : ""}億${digTxt} · 轉換價 ${cpx ?? "—"} · CB市價 ${mpx ?? "—"} · 起轉 ${escHtml(cs || "—")} ${rowTags.length ? `<span class="font-sans font-semibold">${escHtml(rowTags.join(" / "))}</span>` : ""}</div>`;
+      }).join("");
+      dilParts.push(`<div class="rounded-lg p-2.5 ${cbBoxCls} text-xs space-y-1.5">
+        <div class="font-bold">${escHtml(cbHead)}（總餘額 ${d.dil.cby} 億 / 稀釋約 ${formatNum(d.dil.cbd, 1, "%")}）</div>
+        ${cbBadges.length ? `<div class="flex flex-wrap gap-1">${cbBadges.join("")}</div>` : ""}
+        ${cbRowsHtml}
+        <div class="text-[9.5px] opacity-80">註：三重雷達同步檢核已轉換消化率、近 30 日除權息轉換價防呆與滿 3 個月 130% 贖回連續交易日。</div>
       </div>`);
     }
     if ((d.dil?.spo || []).length) {
@@ -1462,15 +1746,20 @@
           ${divRowsHtml}
         </div>
         <div class="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-2">
-          <h3 class="text-xs font-bold">💣 可轉債（CB）＆ 現金增資稀釋排雷</h3>
+          <h3 class="text-xs font-bold">💣 可轉債（CB）三重雷達 ＆ 現金增資排雷</h3>
           ${dilParts.length ? dilParts.join("") : `<p class="text-xs text-emerald-600 dark:text-emerald-400">✅ 目前無流通可轉債（CB），近期亦無公開申購／原股東現金增資紀錄。</p>`}
         </div>
       </div>`;
 
-    const selfEpsHtml = (d.se || []).length
+    const seiTagHtml = seiBadgeHtml(d.sei);
+    const selfEpsHtml = ((d.se || []).length || seiTagHtml)
       ? `<div class="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3.5 space-y-2">
-          <div class="text-xs font-bold text-sky-700 dark:text-sky-300">⚡ 最新注意股自結 EPS 速報（比季報快 1–2 個月！）</div>
-          ${d.se.map((s) => `<div class="text-xs flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-bold text-sky-700 dark:text-sky-300">⚡ 最新注意股自結 EPS 速報（比季報快 1–2 個月！）</div>
+            ${seiTagHtml}
+          </div>
+          ${d.sei?.qk ? `<div class="text-[11px] font-mono text-slate-600 dark:text-slate-300">歷史兌現紀錄（${escHtml(d.sei.qk)}）：自結折季 ${formatNum(d.sei.est, 2)} 元 vs 正式季報 ${formatNum(d.sei.act, 2)} 元</div>` : ""}
+          ${(d.se || []).map((s) => `<div class="text-xs flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="font-mono text-slate-500">${escHtml(s.date)}</span>
             <strong>${escHtml(s.period)}</strong>
             <span class="px-1 rounded bg-white/70 dark:bg-slate-900 text-[10px] font-semibold">${escHtml(s.span_label || "單月")}</span>
@@ -1512,6 +1801,7 @@
     const compWeb = safeHttpUrl(d.web);
 
     body.innerHTML = `
+      ${verdictStripHtml}
       ${metaPillsHtml}
       <!-- 第一屏：5 秒看懂定性 ＋ 估值溫度計/白話參考價 ＋ 4 盞排雷燈 -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1725,7 +2015,7 @@
               </tr>
             </thead>
             <tbody>
-              ${row("白話定性", (d) => { const m = Object.values(VERDICT_META).find((x) => x.key === d.vd) || VERDICT_META[3]; return `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${m.cls}">${escHtml(d.vd_l || m.label)}</span>`; })}
+              ${row("白話定性", (d) => { const m = Object.values(VERDICT_META).find((x) => x.key === d.vd) || VERDICT_META[3]; return d.el === 1 ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/45">👑 業績標竿</span>` : `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${m.cls}">${escHtml(d.vd_l || m.label)}</span>`; })}
               ${row("RS / 市值", (d) => `<span class="font-mono font-bold">${d.rs ?? "—"}</span> / <span class="font-mono">${d.mc ?? "—"} 億</span>`)}
               ${row("月營收 YoY / 3月均", (d) => `<div class="font-mono font-bold ${twSignClass(d.rm?.yoy)}">${formatPctSigned(d.rm?.yoy)}</div><div class="text-[10px] text-slate-500">3月均 ${formatPctSigned(d.rm?.y3)} · 創 ${d.rm?.hi || 0} 月高</div>`)}
               ${row("4年淡旺季", (d) => { const s = formatSeasonalityBadge(d.seas); return s.text ? `<span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold ${s.cls}">${escHtml(s.text)}</span>` : "—"; })}
@@ -1733,10 +2023,10 @@
               ${row("TTM EPS", (d) => `<span class="font-mono font-bold">${formatNum(d.q_ttm?.eps, 2)} 元</span>`)}
               ${row("估值溫度計", (d) => { const z = formatValuationZone(d.val?.pct); return `<div class="font-mono font-bold">${escHtml(d.val?.mode || "PE")} ${d.val?.cur ?? "—"}x</div><span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${z.badge}">${d.val?.pct !== null && d.val?.pct !== undefined ? d.val.pct + "%" : "短"} ${escHtml(d.val?.zone || "")}</span>`; })}
               ${row("參考價 / 距P90", (d) => d.ref ? `<div class="font-mono">中軸 ${d.ref.p50} 元</div><div class="font-mono text-[10px] ${twSignClass(d.ref.u90)}">P90 ${d.ref.p90} (${formatPctSigned(d.ref.u90)})</div>` : `<span class="text-slate-400">防失真略過</span>`)}
-              ${row("存貨/合約負債", (d) => d.dbs ? `<div class="font-semibold">${escHtml(d.dbs.l)}</div><div class="text-[10px] font-mono text-slate-500">FCF ${formatYiDirect(d.dbs.fcf)}</div>` : `<span class="text-slate-400">待補齊</span>`)}
-              ${row("配息 / CB稀釋", (d) => `<div class="font-mono">連配 ${d.div?.st || 0} 年</div><div class="text-[10px]">${d.dil?.cbh ? "🔴 CB熱" : d.dil?.cby ? `🟡 CB ${d.dil.cby}億` : "✅ 無CB"}${d.dil?.sph ? " · 🔴現增" : ""}</div>`)}
+              ${row("存貨/合約負債", (d) => d.dbs ? `<div class="font-semibold">${escHtml(d.dbs.l)}</div><div class="text-[10px] font-mono text-slate-500">${d.dbs.cls === "C" ? "金融豁免" : `FCF ${formatYiDirect(d.dbs.fcf)}`}</div>` : `<span class="text-slate-400">待補齊</span>`)}
+              ${row("配息 / CB雷達", (d) => `<div class="font-mono">連配 ${d.div?.st || 0} 年</div><div class="text-[10px]">${d.dil?.r130 === 2 ? `🚨130%贖回(${d.dil.s130}日)` : d.dil?.cb_heavy ? "💣CB倒貨重壓" : d.dil?.r130 === 1 ? `⚡逼近130%(${d.dil.s130}/30日)` : d.dil?.cbh ? "🔴 CB熱" : d.dil?.cby ? `🟡 CB ${d.dil.cby}億` : "✅ 無CB"}${d.dil?.sph ? " · 🔴現增" : ""}</div>`)}
               ${row("4 盞排雷燈", (d) => riskDotsHtml(d.rk?.bm || 0))}
-              ${row("自結 EPS", (d) => (d.se || []).length ? `<div class="font-bold">${escHtml(d.se[0].period)}(${escHtml(d.se[0].span_label || "單月")})</div><div class="font-mono">${formatNum(d.se[0].eps, 2)} 元</div><div class="mt-0.5">${surpriseBadgeHtml(d.se[0].surprise_tag)}</div>` : `<span class="text-slate-400">近期無</span>`)}
+              ${row("自結 EPS", (d) => (d.se || []).length ? `<div class="font-bold">${escHtml(d.se[0].period)}(${escHtml(d.se[0].span_label || "單月")})</div><div class="font-mono">${formatNum(d.se[0].eps, 2)} 元</div><div class="mt-0.5 flex flex-wrap gap-1">${surpriseBadgeHtml(d.se[0].surprise_tag)}${seiBadgeHtml(d.sei)}</div>` : `<span class="text-slate-400">近期無</span>`)}
             </tbody>
           </table>
         </div>
@@ -2009,6 +2299,14 @@
       });
     });
 
+    document.getElementById("filterEliteBtn")?.addEventListener("click", () => {
+      state.eliteOnly = !state.eliteOnly;
+      if (state.eliteOnly && state.currentTab === "risks") {
+        state.currentTab = "strong";
+      }
+      renderActiveTab();
+    });
+
     const mFilterBtn = document.getElementById("mobileFilterToggleBtn");
     const mFilterWrap = document.getElementById("advancedFiltersWrap");
     mFilterBtn?.addEventListener("click", () => {
@@ -2070,7 +2368,7 @@
       if (!state.currentDetail) return;
       const prompt = buildAiReportPrompt(state.currentDetail);
       const ok = await copyText(prompt);
-      showToast(ok ? "已複製 v2.0 AI 研報 Prompt，貼到 Gemini / ChatGPT 即可 3 秒解讀！" : "複製失敗，請手動選取內容");
+      showToast(ok ? "已複製 v2.1 雙核 AI 研報 Prompt，貼到 Gemini / ChatGPT 即可 30 秒實戰解讀！" : "複製失敗，請手動選取內容");
     });
 
     // 支援手機實體返回鍵直接關閉 Modal / 比較器

@@ -74,8 +74,38 @@ jobs:
           node --check assets/demo_bundle.js
           node --test tests/test_frontend.mjs
 
+      - name: 台灣休市日閘門（對齊四站 2026–2027 TW_MARKET_HOLIDAYS 防空 Commit）
+        id: holiday_gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手動觸發（workflow_dispatch）：略過休市閘門直接執行"
+            echo "is_holiday=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          from common import TW_HOLIDAY_NAMES, TW_MARKET_HOLIDAYS, now_tw
+
+          today_tw = now_tw().strftime("%Y-%m-%d")
+          if today_tw in TW_MARKET_HOLIDAYS:
+              h_name = TW_HOLIDAY_NAMES.get(today_tw, "台灣休市日")
+              print(f"Skip: {today_tw} 為 {h_name}，優雅跳過盤後抓取與 commit")
+              sp = os.environ.get("GITHUB_STEP_SUMMARY")
+              if sp:
+                  with open(sp, "a", encoding="utf-8") as f:
+                      f.write(f"### 每日盤後更新\n- 今日 `{today_tw}` 為 **{h_name}**（對齊四站 `TW_MARKET_HOLIDAYS`），優雅跳過抓取與空 commit。\n")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write("is_holiday=true\n")
+          else:
+              print(f"Run: {today_tw} 為台股開市日")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write("is_holiday=false\n")
+          PY
+
       - name: 抓取當日官方 PE/PB、內部人轉讓、自結 EPS 與 CB/現金增資
         id: fetch_daily
+        if: steps.holiday_gate.outputs.is_holiday != 'true'
         run: |
           python -c "
           import hashlib, json, os
@@ -92,6 +122,7 @@ jobs:
 
       - name: 休市日防空 Commit 偵測 & 重建索引與 API（週五或手動更新 307 桶）
         id: build_step
+        if: steps.holiday_gate.outputs.is_holiday != 'true'
         run: |
           PREV_TD="${{ steps.fetch_daily.outputs.prev_td }}"
           SC_TD="${{ steps.fetch_daily.outputs.sc_td }}"
@@ -114,7 +145,7 @@ jobs:
           python scripts/build_fundamental.py --lab-dir _ext/lab --screener-dir _ext/screener --pulse-dir _ext/pulse --update-buckets "$BUCKET_MODE"
 
       - name: 驗證輸出 JSON 體積上限（307 桶 < 120 KB）、NaN 防護與上游新鮮度
-        if: steps.build_step.outputs.skip != 'true'
+        if: steps.holiday_gate.outputs.is_holiday != 'true' && steps.build_step.outputs.skip != 'true'
         run: |
           python -c "
           import glob, json, os
@@ -130,18 +161,19 @@ jobs:
           assert len(buckets) == 307, f'Expected 307 buckets, got {len(buckets)}'
           max_b = max((check(p, 120*1024)[0] for p in buckets), default=0)
           stale = (idx.get('freshness') or {}).get('stale') or []
+          el_cnt = (idx.get('stats') or {}).get('elite_leader', 0)
           summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
           if summary_path:
               with open(summary_path, 'a', encoding='utf-8') as f:
-                  f.write(f'### tw-fundamental-lab v2.0 每日更新摘要\n')
-                  f.write(f'- index: {s_idx/1024:.1f} KB (<450) | api: {s_api/1024:.1f} KB (<50) | alerts: {s_alt/1024:.1f} KB (<120) | buckets: {len(buckets)} max={max_b/1024:.1f} KB (<120)\n')
+                  f.write(f'### tw-fundamental-lab v2.1 每日更新摘要\n')
+                  f.write(f'- index: {s_idx/1024:.1f} KB (<450) | api: {s_api/1024:.1f} KB (<50) | alerts: {s_alt/1024:.1f} KB (<120) | buckets: {len(buckets)} max={max_b/1024:.1f} KB (<120) | elite_leader={el_cnt}\n')
                   if stale:
                       stale_txt = '、'.join(stale); f.write(f'- ⚠️ 上游資料落後超過 4 天：{stale_txt}\n')
-          print(f'JSON checks OK: index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B, stale={stale}')
+          print(f'JSON checks OK: index={s_idx}B, api={s_api}B, alerts={s_alt}B, buckets={len(buckets)} max={max_b}B, elite={el_cnt}, stale={stale}')
           "
 
       - name: 提交更新資料（安全 rebase 防撞重試）
-        if: steps.build_step.outputs.skip != 'true'
+        if: steps.holiday_gate.outputs.is_holiday != 'true' && steps.build_step.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -149,7 +181,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "今日無新資料變更"
           else
-            git commit -m "data: 每日盤後更新 v2.0 估值位階、自結EPS、CB/現增與內部人賣股"
+            git commit -m "data: 每日盤後更新 v2.1 菁英標竿、估值位階、自結EPS、CB三重雷達與內部人賣股"
             for i in 1 2 3; do
               git pull --rebase --autostash origin main
               git push && exit 0
