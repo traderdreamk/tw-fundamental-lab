@@ -20,7 +20,14 @@
 - 新增 `buildDeepResearchPrompt(d)`（外資投行 × 自營部聯合深度研究報告，`#copyDeepResearchBtn`）：涵蓋 8 大外資投行章節、4 張真實數據圖表規格、聯網補證與資料來源標籤紀律、有/無流通 CB 動態切換第 5 章（同時相容 `d.dil.cb` 與 `d.dil.cbs`）、自動偵測近 8 季業外異常季度（如 `4541 25Q2` 營益率 > 5% 但淨利率 < 0%）、以及跨 AI 環境自適應成檔協議（HTML Artifact / Python 出圖下載 / 純文字 Markdown + 單檔 HTML）。
 - 手機 `375×620` `#modalHeaderBar` 維持單列 `100dvh` 零切頂（精簡雙鈕文字 `⚡快篩` / `📑深研`、`＋比`、`K線`）。
 
+## v2.3 Quiet Luxury 美編統一 ＋ 外資級多股橫向 PK 決策引擎（2026-12-31）
+- **經典介面永久備份**：於動手前在 `523da1b` 建立 tag `v2.2-classic-ui-backup` 與分支 `backup/v2.2-classic-ui` 並推送至 `origin`。
+- **純前端升級（零 Python / `data/` 異動）**：統一四站 Quiet Luxury 雙主題（Alabaster Light `#F6F5F1`/`#FFFFFF`/`#E6E4DD`/`#EFECE4`/`#141518`/`#575B66`、Matte Obsidian Dark `#090A0D`/`#111318`/`#23262F`/`#171A21`/`#F3F4F6`/`#949BA8`）、導入 `Inter` / `Noto Sans TC` / `JetBrains Mono`、`chartColors()` 與 `<meta name="theme-color">` 動態切換；版本快取參數 `?v=2.3`。
+- **進化版 2–4 檔並排 PK 比較器（`#compareModal`）**：新增 `#comparePkSummaryStrip` 速覽結論條（成長最強／安全邊際最優［排除空氣局］／排雷最乾淨）與 5 大可量化列琥珀金細框微高亮（`pk-win-cell` + `勝` 徽章）；`#stockModal` 頂列切換鍵升級 `⚖️ +PK` / `✓ 已入PK`。
+- **外資投資委員會（IC）同業 PK 報告引擎**：新增並匯出 `computeComparePkHighlights(details)` 與 `buildComparePkPrompt(details)`，於 `#compareModal` 頂列新增 `#copyComparePkPromptBtn`，完整打包 2–4 檔官方硬數據（複用 `buildHardDataSections(d, { includeDividends: true })`、過濾 `undefined`/`NaN`）並附 7 大強制章節、4 張跨股同軸圖表規格與跨 AI 自適應成檔協議。
+
 ## 歷史版本摘要
 - `v1.0`：點時市值法 4 年河流、200 分桶、4 盞排雷燈、`biz_profiles` 補齊。
 - `v1.1`：`100dvh` 手機防切頂抽屜、營建現金流黃燈細化、RS 綜合排序、自結 EPS 驚喜度與 `ajax_t56sb12`。
 - `v2.1`：`elite_leader` 業績標竿、四類產業存貨/合約負債防呆、CB 三重動態雷達、自結 EPS 跨季誠信與 3 秒定生死結論卡。
+- `v2.2`：雙模式 AI 研報複製引擎（30 秒快篩 ＋ 外資級深研報告）；備份 tag `v2.2-classic-ui-backup`。

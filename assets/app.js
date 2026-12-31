@@ -557,6 +557,162 @@
     return lines.join("\n");
   }
 
+  function countRedBits(bm) {
+    let x = Number(bm) || 0;
+    let cnt = 0;
+    while (x > 0) {
+      cnt += x & 1;
+      x >>= 1;
+    }
+    return cnt;
+  }
+
+  function isNonAirStock(d) {
+    if (!d) return false;
+    return d.vd !== "chip_air" && d.vd !== "air" && d.vd !== 5;
+  }
+
+  function computeComparePkHighlights(details) {
+    const list = (Array.isArray(details) ? details : []).filter(Boolean);
+    const empty = {
+      bestGrowth: null,
+      bestMargin: null,
+      cleanest: null,
+      winners: { rs: new Set(), rev: new Set(), gm: new Set(), val: new Set(), risk: new Set() },
+    };
+    if (!list.length) return empty;
+
+    const pickMax = (items, getter) => {
+      let bestVal = -Infinity;
+      const codes = new Set();
+      for (const d of items) {
+        const raw = getter(d);
+        if (raw === null || raw === undefined || raw === "") continue;
+        const v = Number(raw);
+        if (!Number.isFinite(v)) continue;
+        if (v > bestVal + 1e-9) {
+          bestVal = v;
+          codes.clear();
+          codes.add(d.c);
+        } else if (Math.abs(v - bestVal) <= 1e-9) {
+          codes.add(d.c);
+        }
+      }
+      return { codes, value: bestVal === -Infinity ? null : bestVal };
+    };
+
+    const pickMin = (items, getter) => {
+      let bestVal = Infinity;
+      const codes = new Set();
+      for (const d of items) {
+        const raw = getter(d);
+        if (raw === null || raw === undefined || raw === "") continue;
+        const v = Number(raw);
+        if (!Number.isFinite(v)) continue;
+        if (v < bestVal - 1e-9) {
+          bestVal = v;
+          codes.clear();
+          codes.add(d.c);
+        } else if (Math.abs(v - bestVal) <= 1e-9) {
+          codes.add(d.c);
+        }
+      }
+      return { codes, value: bestVal === Infinity ? null : bestVal };
+    };
+
+    const rsWin = pickMax(list, (d) => d.rs);
+    const revWin = pickMax(list, (d) => d.rm?.y3);
+    const gmWin = pickMax(list, (d) => d.q_ttm?.gm);
+    const safePool = list.filter((d) => isNonAirStock(d) && Number(d.q_ttm?.eps ?? 0) > 0 && d.val?.pct !== null && d.val?.pct !== undefined);
+    const valWin = pickMin(safePool, (d) => d.val?.pct);
+
+    const riskScore = (d) => {
+      const reds = countRedBits(d.rk?.bm);
+      const cbPenalty = (d.dil?.cb_heavy ? 1 : 0) + (Number(d.dil?.r130 || 0) >= 1 ? 1 : 0);
+      return reds * 10 + cbPenalty * 5;
+    };
+    const riskMin = pickMin(list, riskScore);
+    // 若排雷分數平手，速覽「排雷最乾淨」以 RS 較高者代表，並保留平手高亮給同分乾淨股
+    let cleanestCode = null;
+    if (riskMin.codes.size) {
+      const tied = list.filter((d) => riskMin.codes.has(d.c));
+      tied.sort((a, b) => (Number(b.rs) || 0) - (Number(a.rs) || 0));
+      cleanestCode = tied[0].c;
+    }
+
+    const bestGrowth = revWin.codes.size
+      ? list.find((d) => revWin.codes.has(d.c)) || null
+      : null;
+    const bestMargin = valWin.codes.size
+      ? list.find((d) => valWin.codes.has(d.c)) || null
+      : null;
+    const cleanest = cleanestCode
+      ? list.find((d) => d.c === cleanestCode) || null
+      : null;
+
+    return {
+      bestGrowth: bestGrowth ? { c: bestGrowth.c, n: bestGrowth.n, val: revWin.value } : null,
+      bestMargin: bestMargin ? { c: bestMargin.c, n: bestMargin.n, val: valWin.value, mode: bestMargin.val?.mode || "PE" } : null,
+      cleanest: cleanest ? { c: cleanest.c, n: cleanest.n, reds: countRedBits(cleanest.rk?.bm), cbRisk: Boolean(cleanest.dil?.cb_heavy || Number(cleanest.dil?.r130 || 0) >= 1) } : null,
+      winners: {
+        rs: list.length >= 2 ? rsWin.codes : new Set(),
+        rev: list.length >= 2 ? revWin.codes : new Set(),
+        gm: list.length >= 2 ? gmWin.codes : new Set(),
+        val: list.length >= 2 ? valWin.codes : new Set(),
+        risk: list.length >= 2 ? riskMin.codes : new Set(),
+      },
+    };
+  }
+
+  function buildComparePkPrompt(details) {
+    const list = (Array.isArray(details) ? details : []).filter(Boolean).slice(0, 4);
+    if (!list.length) return "";
+    const namesLabel = list.map((d) => `${d.c} ${d.n}`).join(" vs. ");
+    const lines = [];
+    lines.push(`你現在是**台股外資研究部投資委員會（Investment Committee, IC）主席**，同時具備「產業多頭領隊」與「毒舌放空審計師」雙核視角。請嚴格依據以下 ${list.length} 檔候選股之官方已驗證硬數據，針對 **${namesLabel}** 進行機構級同業橫向 PK 決策分析（繁體中文台灣股市用語、禁止空話套話、嚴禁憑空捏造任何未提供之目標價、法人預估或財報數字）。`);
+
+    lines.push("");
+    lines.push("# A. 全量官方已驗證硬數據逐檔打包（零遺漏・口徑與單股外資深研報告一致）");
+    list.forEach((d, idx) => {
+      lines.push("");
+      lines.push(`---`);
+      lines.push(`### 候選股 ${idx + 1}：${d.c} ${d.n}（${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in || "N/A"}）`);
+      const sections = buildHardDataSections(d, { includeDividends: true });
+      for (const s of sections) {
+        lines.push(s.replace(/\bundefined\b/g, "N/A").replace(/\bNaN\b/g, "N/A"));
+      }
+    });
+
+    lines.push("");
+    lines.push("---");
+    lines.push("# B. 外資投資委員會（IC）同業 PK 決策報告強制輸出規範");
+    lines.push("");
+    lines.push("## 必備 7 大強制章節（請依序編號 1–7 完整撰寫，勿跳號省略）");
+    lines.push("1. **投資委員會最終裁決（首選勝出者、排序名單與條件式資金權重建議）**：明確給出若只能集中押注 1～2 檔的優先排序（冠軍／亞軍／觀望／避開）、一句核心裁決理由、條件式資金權重配置建議，並附合規聲明（僅供研究參考，非買賣建議）。");
+    lines.push("2. **六大維度量化 PK 總評分表（滿分 10 分）**：以表格橫向評比每檔之「成長加速度、三率與獲利品質、估值安全邊際、現金流與資產負債表真實度、排雷與籌碼乾淨度、2027 催化劑與風報比」，並加總均分排名。");
+    lines.push("3. **基本面成長含金量對決**：交叉比對官方月營收備註原文、近 6 月營收動能、4 年同月淡旺季超額表現、存貨 vs 合約負債（四類產業防呆），明確抓出誰是「真需求接單爆棚」、誰是「低基期或庫存灌水」。");
+    lines.push("4. **估值河流與上檔空間對決**：以 4 年歷史百分位與 P25 / P50 中軸 / P75 / P90 警戒參考價區間（非目標價）精準比較「誰便宜又有爆發力、誰估值已透支」。");
+    lines.push("5. **毒舌放空壓力測試（同場排雷生死鬥）**：逐一拆穿每檔最大罩門（CB 130% 強制贖回／倒貨重壓、現增撥券賣壓、董監高設質或內部人賣股、業外匯損灌水、注意股自結轉虧風險），不得只報喜不報憂。");
+    lines.push("6. **2027 實戰情境劇本與換股觸發條件**：明確給出「出現什麼基本面或籌碼訊號時，應把資金從勝出股換到亞軍股，或全數撤退防守」的量化條件。");
+    lines.push("7. **30 秒操盤手追蹤清單**：濃縮為 3～5 條下個月營收公告與近期法說會必盯的硬驗證點（含具體數字、日期或事件）。");
+
+    lines.push("");
+    lines.push("## 必附 4 張跨股同軸視覺化圖表規格（嚴禁虛構不存在數據，缺值標註 N/A）");
+    lines.push("- **圖 1**：營收成長加速度（3 月均 YoY%）vs 估值位階（4 年百分位%）四象限散點對比圖。");
+    lines.push("- **圖 2**：近 8 季毛利率與營益率跨股同軸折線疊圖。");
+    lines.push("- **圖 3**：六大維度 IC 評分多股比較圖（分組長條圖或雷達圖）。");
+    lines.push("- **圖 4**：歷史倍數參考價區間（現價 vs P50 中軸 vs P90 警戒空間%）跨股對比長條圖。");
+
+    lines.push("");
+    lines.push("## 跨 AI 軟體自適應成檔規範（請自動偵測你所在環境並擇一執行）");
+    lines.push("- **情況 A（Gemini Canvas / Claude Artifact 等支援互動預覽環境）**：請直接產出**單檔自包含 HTML 機構級 PK 決策報告**，採用 Quiet Luxury 靜奢排版（白底 `#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`、琥珀金勝出高亮），內嵌 Chart.js 或 SVG 繪製上述 **4 張真實數據圖表**，支援 `@media print` A4 分頁與一鍵「列印／存成 PDF」按鈕。");
+    lines.push("- **情況 B（ChatGPT / 具備 Python 檔案輸出工具環境）**：請繪製 **4 張高解析度繁體中文圖表**並打包生成可直接下載的獨立 `.html`（或 `.pdf`）完整研究報告文件檔，同時於對話中提供 IC 裁決精華摘要。");
+    lines.push("- **情況 C（純文字介面）**：請以嚴謹的 **7 大章節專業 Markdown 表格 ＋ Mermaid 圖表**完整輸出。");
+    lines.push("- **誠實與合規底線**：嚴格禁止捏造任何未提供之目標價、法人預估 EPS 或不存在之財報數字；凡屬外部推論或情境假設必須明確標註。");
+
+    return lines.join("\n").replace(/\bundefined\b/g, "N/A").replace(/\bNaN\b/g, "N/A");
+  }
+
   function decodeIndexRows(idxObj) {
     const cols = idxObj?.cols || [];
     const rows = idxObj?.rows || [];
@@ -648,6 +804,8 @@
     buildHardDataSections,
     buildAiReportPrompt,
     buildDeepResearchPrompt,
+    computeComparePkHighlights,
+    buildComparePkPrompt,
     decodeIndexRows,
     computeCompositeScore,
     sortStockRows,
@@ -673,6 +831,7 @@
     currentTab: "strong",
     eliteOnly: false,
     currentDetail: null,
+    currentCompareDetails: [],
     currentRiverMode: null,
     peerMode: "official", // "official" or subtheme id
     isDemo: false,
@@ -762,6 +921,8 @@
     else document.documentElement.classList.add("dark");
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute("content", m);
+    const tc = document.querySelector('meta[name="theme-color"]');
+    if (tc) tc.setAttribute("content", m === "light" ? "#F6F5F1" : "#090A0D");
     const icon = document.getElementById("themeIcon");
     if (icon) icon.textContent = m === "light" ? "🌙" : "☀️";
     if (state.currentDetail && document.getElementById("stockModal")?.open) {
@@ -1045,11 +1206,11 @@
     if (modalBtn && state.currentDetail) {
       const has = state.compareCodes.includes(state.currentDetail.c);
       modalBtn.innerHTML = has
-        ? '<span class="sm:hidden">✓已加</span><span class="hidden sm:inline">✓ 已加入比較</span>'
-        : '<span class="sm:hidden">＋比</span><span class="hidden sm:inline">＋比較</span>';
+        ? '<span class="sm:hidden">✓PK</span><span class="hidden sm:inline">✓ 已入PK</span>'
+        : '<span class="sm:hidden">⚖️+PK</span><span class="hidden sm:inline">⚖️ +PK</span>';
       modalBtn.className = has
-        ? "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-sky-600 text-white text-[11px] sm:text-xs font-semibold transition whitespace-nowrap"
-        : "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap";
+        ? "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-amber-600/90 text-white border border-amber-600/60 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap"
+        : "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:border-amber-500/40 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap";
     }
     document.querySelectorAll("[data-compare-code]").forEach((cb) => {
       cb.checked = state.compareCodes.includes(cb.getAttribute("data-compare-code"));
@@ -2099,14 +2260,17 @@
       return;
     }
     state.compareCodes = codes;
+    state.currentCompareDetails = [];
     syncCompareUI();
 
     const modal = document.getElementById("compareModal");
     const body = document.getElementById("compareModalBody");
     const cntEl = document.getElementById("compareHeaderCount");
+    const pkPromptBtn = document.getElementById("copyComparePkPromptBtn");
     if (!modal || !body) return;
+    if (pkPromptBtn) pkPromptBtn.disabled = true;
     if (cntEl) cntEl.textContent = `${codes.length} 檔`;
-    body.innerHTML = `<div class="py-12 text-center text-sm text-slate-400">並行載入 ${escHtml(codes.join("、"))} 基本面資料中…</div>`;
+    body.innerHTML = `<div class="py-12 text-center text-sm text-[#575B66] dark:text-[#949BA8]">並行載入 ${escHtml(codes.join("、"))} 基本面資料中…</div>`;
     if (!modal.open) modal.showModal();
     if (!fromPopstate) {
       pushModalHistory((url) => {
@@ -2122,38 +2286,82 @@
         body.innerHTML = `<div class="py-12 text-center text-sm text-rose-500">無法取得所選個股之比較資料。</div>`;
         return;
       }
-      const row = (label, fn) => `
-        <tr class="border-b border-slate-200/70 dark:border-slate-800/70">
-          <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-2.5 py-2 text-[11px] font-semibold text-slate-500 whitespace-nowrap bg-slate-50/90 dark:bg-slate-900/90">${escHtml(label)}</th>
-          ${details.map((d) => `<td class="px-3 py-2 text-xs align-top min-w-[145px]">${fn(d)}</td>`).join("")}
+      state.currentCompareDetails = details;
+      if (pkPromptBtn) pkPromptBtn.disabled = false;
+
+      const pk = computeComparePkHighlights(details);
+      const winBadge = `<span class="ml-1 inline-flex items-center px-1 py-0.5 rounded text-[9px] font-bold leading-none bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 align-middle">勝</span>`;
+      const stripItem = (icon, title, main, sub) => `
+        <div class="rounded-xl px-3 py-2 bg-[#EFECE4]/70 dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] min-w-0">
+          <div class="text-[10px] font-semibold text-[#575B66] dark:text-[#949BA8] flex items-center gap-1">${icon}<span>${title}</span></div>
+          <div class="text-xs font-bold mt-0.5 truncate">${main}</div>
+          <div class="text-[10px] font-mono text-[#575B66] dark:text-[#949BA8] truncate">${sub}</div>
+        </div>`;
+
+      const summaryStripHtml = `
+        <div id="comparePkSummaryStrip" class="mb-3.5 rounded-2xl p-2.5 sm:p-3 bg-[#F6F5F1] dark:bg-[#090A0D] border border-[#E6E4DD] dark:border-[#23262F] space-y-2">
+          <div class="flex items-center justify-between gap-2 text-[11px] font-semibold">
+            <span class="flex items-center gap-1">⚡ PK 速覽結論條</span>
+            <span class="text-[10px] font-normal text-[#575B66] dark:text-[#949BA8]">琥珀細框「勝」＝ 該列最優</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            ${stripItem(
+              "🚀",
+              "成長最強",
+              pk.bestGrowth ? `${escHtml(pk.bestGrowth.c)} ${escHtml(pk.bestGrowth.n)}` : "—",
+              pk.bestGrowth ? `3月均 YoY ${formatPctSigned(pk.bestGrowth.val)}` : "暫無可比資料"
+            )}
+            ${stripItem(
+              "🛡️",
+              "安全邊際最優",
+              pk.bestMargin ? `${escHtml(pk.bestMargin.c)} ${escHtml(pk.bestMargin.n)}` : "暫無合格獲利股",
+              pk.bestMargin ? `${escHtml(pk.bestMargin.mode)} 4年位階 ${pk.bestMargin.val}%` : "已排除空氣局與虧損股"
+            )}
+            ${stripItem(
+              "✨",
+              "排雷最乾淨",
+              pk.cleanest ? `${escHtml(pk.cleanest.c)} ${escHtml(pk.cleanest.n)}` : "—",
+              pk.cleanest ? `${pk.cleanest.reds} 紅燈${pk.cleanest.cbRisk ? " · 含CB警戒" : " · 無CB重壓"}` : "暫無可比資料"
+            )}
+          </div>
+        </div>`;
+
+      const row = (label, fn, winKey = null) => `
+        <tr class="border-b border-[#E6E4DD]/80 dark:border-[#23262F]/80">
+          <th class="col-sticky-first border-r border-[#E6E4DD] dark:border-[#23262F] px-2.5 py-2 text-[11px] font-semibold text-[#575B66] dark:text-[#949BA8] whitespace-nowrap bg-[#F6F5F1] dark:bg-[#171A21]">${escHtml(label)}</th>
+          ${details.map((d) => {
+            const isWin = winKey && pk.winners[winKey]?.has(d.c);
+            return `<td class="px-3 py-2 text-xs align-top min-w-[148px] ${isWin ? "pk-win-cell" : ""}">${fn(d, isWin)}</td>`;
+          }).join("")}
         </tr>`;
 
       body.innerHTML = `
-        <div class="overflow-x-auto scroll-thin">
+        ${summaryStripHtml}
+        <div class="overflow-x-auto scroll-thin rounded-xl border border-[#E6E4DD] dark:border-[#23262F]">
           <table class="w-full text-left table-sticky">
             <thead>
-              <tr class="border-b border-slate-200 dark:border-slate-800">
-                <th class="col-sticky-first border-r border-slate-200/70 dark:border-slate-800 px-2.5 py-2 text-xs">PK 項目</th>
-                ${details.map((d) => `<th class="px-3 py-2 min-w-[145px]"><button type="button" data-cmp-open="${escHtml(d.c)}" class="text-left hover:text-sky-500"><div class="font-mono font-bold text-sm">${escHtml(d.c)} ${escHtml(d.n)}</div><div class="text-[11px] font-mono text-slate-500">${d.px ?? "—"} 元 <span class="${twSignClass(d.chg)}">${formatPctSigned(d.chg, 2)}</span></div></button></th>`).join("")}
+              <tr class="border-b border-[#E6E4DD] dark:border-[#23262F]">
+                <th class="col-sticky-first border-r border-[#E6E4DD] dark:border-[#23262F] px-2.5 py-2 text-xs">PK 項目</th>
+                ${details.map((d) => `<th class="px-3 py-2 min-w-[148px]"><button type="button" data-cmp-open="${escHtml(d.c)}" class="text-left hover:text-amber-600 dark:hover:text-amber-400 transition"><div class="font-mono font-bold text-sm">${escHtml(d.c)} ${escHtml(d.n)}</div><div class="text-[11px] font-mono text-[#575B66] dark:text-[#949BA8]">${d.px ?? "—"} 元 <span class="${twSignClass(d.chg)}">${formatPctSigned(d.chg, 2)}</span></div></button></th>`).join("")}
               </tr>
             </thead>
             <tbody>
-              ${row("白話定性", (d) => { const m = Object.values(VERDICT_META).find((x) => x.key === d.vd) || VERDICT_META[3]; return d.el === 1 ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/45">👑 業績標竿</span>` : `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${m.cls}">${escHtml(d.vd_l || m.label)}</span>`; })}
-              ${row("RS / 市值", (d) => `<span class="font-mono font-bold">${d.rs ?? "—"}</span> / <span class="font-mono">${d.mc ?? "—"} 億</span>`)}
-              ${row("月營收 YoY / 3月均", (d) => `<div class="font-mono font-bold ${twSignClass(d.rm?.yoy)}">${formatPctSigned(d.rm?.yoy)}</div><div class="text-[10px] text-slate-500">3月均 ${formatPctSigned(d.rm?.y3)} · 創 ${d.rm?.hi || 0} 月高</div>`)}
+              ${row("白話定性", (d) => { const m = Object.values(VERDICT_META).find((x) => x.key === d.vd) || VERDICT_META[3]; return d.el === 1 ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/40">👑 業績標竿</span>` : `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${m.cls}">${escHtml(d.vd_l || m.label)}</span>`; })}
+              ${row("RS / 市值", (d, w) => `<span class="font-mono font-bold">${d.rs ?? "—"}</span>${w ? winBadge : ""} <span class="text-[#575B66] dark:text-[#949BA8]">/</span> <span class="font-mono">${d.mc ?? "—"} 億</span>`, "rs")}
+              ${row("月營收 YoY / 3月均", (d, w) => `<div class="font-mono font-bold ${twSignClass(d.rm?.yoy)}">${formatPctSigned(d.rm?.yoy)}${w ? winBadge : ""}</div><div class="text-[10px] text-[#575B66] dark:text-[#949BA8]">3月均 ${formatPctSigned(d.rm?.y3)} · 創 ${d.rm?.hi || 0} 月高</div>`, "rev")}
               ${row("4年淡旺季", (d) => { const s = formatSeasonalityBadge(d.seas); return s.text ? `<span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold ${s.cls}">${escHtml(s.text)}</span>` : "—"; })}
-              ${row("最新季三率", (d) => `<div class="font-mono">毛利 ${formatNum(d.q_ttm?.gm, 1, "%")}</div><div class="font-mono text-[10px] text-slate-500">營益 ${formatNum(d.q_ttm?.om, 1, "%")} · 淨利 ${formatNum(d.q_ttm?.nm, 1, "%")}</div>`)}
+              ${row("最新季三率", (d, w) => `<div class="font-mono">毛利 ${formatNum(d.q_ttm?.gm, 1, "%")}${w ? winBadge : ""}</div><div class="font-mono text-[10px] text-[#575B66] dark:text-[#949BA8]">營益 ${formatNum(d.q_ttm?.om, 1, "%")} · 淨利 ${formatNum(d.q_ttm?.nm, 1, "%")}</div>`, "gm")}
               ${row("TTM EPS", (d) => `<span class="font-mono font-bold">${formatNum(d.q_ttm?.eps, 2)} 元</span>`)}
-              ${row("估值溫度計", (d) => { const z = formatValuationZone(d.val?.pct); return `<div class="font-mono font-bold">${escHtml(d.val?.mode || "PE")} ${d.val?.cur ?? "—"}x</div><span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${z.badge}">${d.val?.pct !== null && d.val?.pct !== undefined ? d.val.pct + "%" : "短"} ${escHtml(d.val?.zone || "")}</span>`; })}
-              ${row("參考價 / 距P90", (d) => d.ref ? `<div class="font-mono">中軸 ${d.ref.p50} 元</div><div class="font-mono text-[10px] ${twSignClass(d.ref.u90)}">P90 ${d.ref.p90} (${formatPctSigned(d.ref.u90)})</div>` : `<span class="text-slate-400">防失真略過</span>`)}
-              ${row("存貨/合約負債", (d) => d.dbs ? `<div class="font-semibold">${escHtml(d.dbs.l)}</div><div class="text-[10px] font-mono text-slate-500">${d.dbs.cls === "C" ? "金融豁免" : `FCF ${formatYiDirect(d.dbs.fcf)}`}</div>` : `<span class="text-slate-400">待補齊</span>`)}
+              ${row("估值溫度計", (d, w) => { const z = formatValuationZone(d.val?.pct); return `<div class="font-mono font-bold">${escHtml(d.val?.mode || "PE")} ${d.val?.cur ?? "—"}x${w ? winBadge : ""}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${z.badge}">${d.val?.pct !== null && d.val?.pct !== undefined ? d.val.pct + "%" : "短"} ${escHtml(d.val?.zone || "")}</span>`; }, "val")}
+              ${row("參考價 / 距P90", (d) => d.ref ? `<div class="font-mono">中軸 ${d.ref.p50} 元</div><div class="font-mono text-[10px] ${twSignClass(d.ref.u90)}">P90 ${d.ref.p90} (${formatPctSigned(d.ref.u90)})</div>` : `<span class="text-[#575B66] dark:text-[#949BA8]">防失真略過</span>`)}
+              ${row("存貨/合約負債", (d) => d.dbs ? `<div class="font-semibold">${escHtml(d.dbs.l)}</div><div class="text-[10px] font-mono text-[#575B66] dark:text-[#949BA8]">${d.dbs.cls === "C" ? "金融豁免" : `FCF ${formatYiDirect(d.dbs.fcf)}`}</div>` : `<span class="text-[#575B66] dark:text-[#949BA8]">待補齊</span>`)}
               ${row("配息 / CB雷達", (d) => `<div class="font-mono">連配 ${d.div?.st || 0} 年</div><div class="text-[10px]">${d.dil?.r130 === 2 ? `🚨130%贖回(${d.dil.s130}日)` : d.dil?.cb_heavy ? "💣CB倒貨重壓" : d.dil?.r130 === 1 ? `⚡逼近130%(${d.dil.s130}/30日)` : d.dil?.cbh ? "🔴 CB熱" : d.dil?.cby ? `🟡 CB ${d.dil.cby}億` : "✅ 無CB"}${d.dil?.sph ? " · 🔴現增" : ""}</div>`)}
-              ${row("4 盞排雷燈", (d) => riskDotsHtml(d.rk?.bm || 0))}
-              ${row("自結 EPS", (d) => (d.se || []).length ? `<div class="font-bold">${escHtml(d.se[0].period)}(${escHtml(d.se[0].span_label || "單月")})</div><div class="font-mono">${formatNum(d.se[0].eps, 2)} 元</div><div class="mt-0.5 flex flex-wrap gap-1">${surpriseBadgeHtml(d.se[0].surprise_tag)}${seiBadgeHtml(d.sei)}</div>` : `<span class="text-slate-400">近期無</span>`)}
+              ${row("4 盞排雷燈", (d, w) => `<div class="inline-flex items-center gap-0.5">${riskDotsHtml(d.rk?.bm || 0)}${w ? winBadge : ""}</div>`, "risk")}
+              ${row("自結 EPS", (d) => (d.se || []).length ? `<div class="font-bold">${escHtml(d.se[0].period)}(${escHtml(d.se[0].span_label || "單月")})</div><div class="font-mono">${formatNum(d.se[0].eps, 2)} 元</div><div class="mt-0.5 flex flex-wrap gap-1">${surpriseBadgeHtml(d.se[0].surprise_tag)}${seiBadgeHtml(d.sei)}</div>` : `<span class="text-[#575B66] dark:text-[#949BA8]">近期無</span>`)}
             </tbody>
           </table>
         </div>
-        <p class="text-[10px] text-slate-400 mt-3">註：參考價區間依自身 4 年歷史倍數換算，非目標價亦非買賣建議；點選上方股名可開啟完整 30 秒體檢卡。</p>
+        <p class="text-[10px] text-[#575B66] dark:text-[#949BA8] mt-3">註：參考價區間依自身 4 年歷史倍數換算，非目標價亦非買賣建議；點選上方股名可開啟完整 30 秒體檢卡，或點頂列「⚔️ 複製外資級 PK 報告」取得 IC 決策 Prompt。</p>
       `;
       body.querySelectorAll("[data-cmp-open]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2162,19 +2370,20 @@
         });
       });
     } catch (err) {
+      if (pkPromptBtn) pkPromptBtn.disabled = true;
       body.innerHTML = `<div class="py-12 text-center text-sm text-rose-500">載入失敗：${escHtml(err?.message || err)}</div>`;
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Chart.js 三大圖表（補齊空資料友善覆蓋層）
+  // Chart.js 三大圖表（Quiet Luxury 雙主題＋補齊空資料友善覆蓋層）
   // ---------------------------------------------------------------------------
 
   function chartColors() {
     const dark = isDark();
     return {
-      text: dark ? "#cbd5e1" : "#334155",
-      grid: dark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.09)",
+      text: dark ? "#949BA8" : "#575B66",
+      grid: dark ? "rgba(148,155,168,0.12)" : "rgba(20,21,24,0.08)",
     };
   }
 
@@ -2475,6 +2684,17 @@
       } catch (_e) {}
       restoreTriggerFocus();
     });
+    document.getElementById("copyComparePkPromptBtn")?.addEventListener("click", async () => {
+      const list = Array.isArray(state.currentCompareDetails) ? state.currentCompareDetails : [];
+      if (!list.length) {
+        showToast("尚未載入比較個股資料");
+        return;
+      }
+      const prompt = buildComparePkPrompt(list);
+      const ok = await copyText(prompt);
+      showToast(ok ? `✅ 已複製 ${list.length} 檔外資級同業 PK 報告 Prompt，直接貼進 Gemini / Claude / ChatGPT 即可產出決策報告` : "複製失敗，請手動選取內容");
+    });
+
     document.getElementById("copyCompareLinkBtn")?.addEventListener("click", async () => {
       try {
         const url = new URL(location.href);

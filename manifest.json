@@ -1,11 +1,11 @@
 {
-  "name": "台股飆股 30 秒白話基本面 v2.2",
+  "name": "台股飆股 30 秒白話基本面 v2.3",
   "short_name": "白話基本面",
-  "description": "專為動能鎖漲交易者打造的台股 30 秒白話基本面 v2.2・雙模式 AI 研報引擎（30秒快篩＋外資級完整深度研究報告含 4 圖表與跨 AI 成檔）",
+  "description": "專為動能鎖漲交易者打造的台股 30 秒白話基本面 v2.3・Quiet Luxury 雙主題＋外資級多股橫向 PK 決策引擎",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#050914",
-  "theme_color": "#050914",
+  "background_color": "#090A0D",
+  "theme_color": "#090A0D",
   "lang": "zh-Hant",
   "icons": [
     {

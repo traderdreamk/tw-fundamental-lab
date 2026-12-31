@@ -246,17 +246,17 @@ test("27. Mobile stockModal & compareModal use 100dvh flex drawer CSS", () => {
   assert.match(html, /id="compareModalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
 });
 
-test("28. v2.2 controls, version tags, and ?v=2.2 cache busting exist", () => {
+test("28. v2.3 controls, version tags, and ?v=2.3 cache busting exist", () => {
   const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
   assert.ok(linkMatch, "Missing #modalScreenerLink");
   assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
   assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
   assert.ok(html.includes('id="filterStrongRs"'));
   assert.ok(html.includes('id="sortSelect"'));
-  assert.ok(html.includes("v2.2"));
-  assert.ok(html.includes("assets/demo_bundle.js?v=2.2"));
-  assert.ok(html.includes("assets/app.js?v=2.2"));
-  assert.equal(manifest.name.includes("v2.2"), true);
+  assert.ok(html.includes("v2.3"));
+  assert.ok(html.includes("assets/demo_bundle.js?v=2.3"));
+  assert.ok(html.includes("assets/app.js?v=2.3"));
+  assert.equal(manifest.name.includes("v2.3"), true);
 });
 
 test("29. Sticky first column class present in CSS and all tables", () => {
@@ -579,6 +579,92 @@ test("59. buildDeepResearchPrompt includes 5Y dividend table and MOPS PDF URL", 
   assert.ok(prompt.includes("https://mopsov.twse.com.tw/nas/STR/233020261015M001.pdf"));
 });
 
+// --- v2.3 Quiet Luxury 美編統一 ＋ 外資級多股橫向 PK 決策引擎測試 ---
 
+test("60. Quiet Luxury dual-theme tokens and fonts are defined in index.html, manifest.json, and app.js", () => {
+  for (const token of ["#F6F5F1", "#FFFFFF", "#E6E4DD", "#EFECE4", "#141518", "#575B66", "#090A0D", "#111318", "#23262F", "#171A21", "#F3F4F6", "#949BA8"]) {
+    assert.ok(html.includes(token), `Missing Quiet Luxury token ${token} in index.html`);
+  }
+  assert.ok(html.includes("fonts.googleapis.com"));
+  assert.ok(html.includes("JetBrains+Mono"));
+  assert.ok(html.includes("Noto+Sans+TC"));
+  assert.ok(html.includes("pk-win-cell"));
+  assert.equal(manifest.background_color, "#090A0D");
+  assert.equal(manifest.theme_color, "#090A0D");
+  assert.ok(appJs.includes('meta[name="theme-color"]'));
+  assert.ok(appJs.includes("#F6F5F1"));
+  assert.ok(appJs.includes("#090A0D"));
+  assert.ok(appJs.includes("#949BA8"));
+});
 
+test("61. computeComparePkHighlights selects growth, safe margin (excluding air), and cleanest risk winners", () => {
+  const s1 = structuredClone(DEMO.details["2330"]);
+  s1.c = "2330"; s1.n = "台積電"; s1.rs = 90; s1.vd = "strong_growth"; s1.rm = { y3: 35, yoy: 40, hi: 12 }; s1.q_ttm = { eps: 55, gm: 56 }; s1.val = { mode: "PE", cur: 20, pct: 55 }; s1.rk = { bm: 0 }; s1.dil = null;
 
+  const s2 = structuredClone(DEMO.details["8996"]);
+  s2.c = "8996"; s2.n = "高力"; s2.rs = 80; s2.vd = "strong_growth"; s2.rm = { y3: 62, yoy: 68, hi: 24 }; s2.q_ttm = { eps: 12, gm: 32 }; s2.val = { mode: "PE", cur: 35, pct: 72 }; s2.rk = { bm: 0 }; s2.dil = { cby: 8, cb_heavy: 1, r130: 1, s130: 18 };
+
+  const s3 = structuredClone(DEMO.details["2330"]);
+  s3.c = "9999"; s3.n = "空氣股"; s3.rs = 95; s3.vd = "chip_air"; s3.rm = { y3: 10, yoy: 5, hi: 0 }; s3.q_ttm = { eps: 0.2, gm: 15 }; s3.val = { mode: "PE", cur: 12, pct: 5 }; s3.rk = { bm: 4 }; s3.dil = null;
+
+  const pk = EX.computeComparePkHighlights([s1, s2, s3]);
+  assert.equal(pk.bestGrowth.c, "8996");
+  assert.equal(pk.bestMargin.c, "2330"); // air stock 9999 excluded despite lower pct
+  assert.equal(pk.cleanest.c, "2330"); // 0 red bits & no CB heavy/130%
+  assert.equal(pk.winners.rs.has("9999"), true);
+  assert.equal(pk.winners.rev.has("8996"), true);
+  assert.equal(pk.winners.gm.has("2330"), true);
+  assert.equal(pk.winners.val.has("2330"), true);
+  assert.equal(pk.winners.risk.has("2330"), true);
+});
+
+test("62. buildComparePkPrompt packs 2–4 stocks with 7 sequential chapters, 4 charts, and no undefined/NaN", () => {
+  const s1 = structuredClone(DEMO.details["2330"]);
+  const s2 = structuredClone(DEMO.details["8996"]);
+  const s3 = structuredClone(DEMO.details["2881"]);
+  s3.q_ttm.gm = undefined;
+  const prompt = EX.buildComparePkPrompt([s1, s2, s3]);
+  assert.ok(prompt.includes("投資委員會（Investment Committee, IC）主席"));
+  assert.ok(prompt.includes("2330 台積電 vs. 8996 高力 vs. 2881 富邦金"));
+  assert.ok(prompt.includes("候選股 1：2330"));
+  assert.ok(prompt.includes("候選股 2：8996"));
+  assert.ok(prompt.includes("候選股 3：2881"));
+  for (let i = 1; i <= 7; i++) {
+    assert.ok(prompt.includes(`\n${i}. **`), `Missing chapter ${i}`);
+  }
+  for (const m of [
+    "投資委員會最終裁決",
+    "六大維度量化 PK 總評分表",
+    "基本面成長含金量對決",
+    "估值河流與上檔空間對決",
+    "毒舌放空壓力測試",
+    "2027 實戰情境劇本與換股觸發條件",
+    "30 秒操盤手追蹤清單",
+    "圖 1", "圖 2", "圖 3", "圖 4",
+    "情況 A", "情況 B", "情況 C",
+    "#FAF9F6", "#141518", "列印／存成 PDF",
+    "嚴格禁止捏造",
+  ]) {
+    assert.ok(prompt.includes(m), `Missing marker: ${m}`);
+  }
+  assert.equal(/\bundefined\b/.test(prompt), false, "Prompt must not contain literal undefined");
+  assert.equal(/\bNaN\b/.test(prompt), false, "Prompt must not contain literal NaN");
+  assert.equal(EX.buildComparePkPrompt([]), "");
+});
+
+test("63. #compareModal exposes #copyComparePkPromptBtn and PK summary strip without inline onclick", () => {
+  assert.ok(html.includes('id="copyComparePkPromptBtn"'));
+  assert.ok(html.includes("複製外資級 PK 報告"));
+  assert.ok(html.includes("PK報告"));
+  assert.doesNotMatch(html, /\bonclick\s*=/i);
+  assert.ok(appJs.includes('id="comparePkSummaryStrip"'));
+  assert.ok(appJs.includes("buildComparePkPrompt(list)"));
+  assert.ok(appJs.includes("外資級同業 PK 報告 Prompt"));
+});
+
+test("64. #stockModal exposes +PK toggle button matching v2.3 compact mobile labels", () => {
+  assert.ok(html.includes('id="toggleCompareFromModalBtn"'));
+  assert.ok(html.includes("+PK"));
+  assert.ok(appJs.includes("✓ 已入PK"));
+  assert.ok(appJs.includes("✓PK"));
+});
