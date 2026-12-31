@@ -15,6 +15,12 @@
 4. **五大新武器**：活躍股（~417 檔）存貨 vs 合約負債＋真 FCF、5 年股利穩定度＋CB/現增稀釋排雷、白話參考股價區間（4 防失真紅線）＋4 年同月淡旺季中位數、唯讀整合 `tw-macro-pulse` v2.0（大盤水溫、`25` 條次題材 RRG PK、`vip.dump_watchlist` 明日隔日沖高危警訊）、以及 `2–4` 檔並排基本面 PK 比較器（`?compare=` 深連結與 `100dvh` 抽屜）。
 5. **API v2.0 向下相容升級**：維持 `["vm","vp","rm","ry"]` 前 4 欄不變，新增第 5 欄 `fl` 位元整數（`db`, `cb`, `spo`, `seps`, `seas`），嚴守 `< 50 KB`。
 
+## v2.2 雙模式 AI 研報複製引擎（2026-12-31）
+- 純前端升級（零 Python / `data/` 異動）：抽取共用 `buildHardDataSections(d, options)` 改採動態中文序號（`一、二、三...`），徹底修復無自結 EPS 時從「五」跳到「七」的斷層；保留原 `buildAiReportPrompt(d)`（400 字 30 秒快篩版，`#copyAiPromptBtn`）100% 向下相容。
+- 新增 `buildDeepResearchPrompt(d)`（外資投行 × 自營部聯合深度研究報告，`#copyDeepResearchBtn`）：涵蓋 8 大外資投行章節、4 張真實數據圖表規格、聯網補證與資料來源標籤紀律、有/無流通 CB 動態切換第 5 章（同時相容 `d.dil.cb` 與 `d.dil.cbs`）、自動偵測近 8 季業外異常季度（如 `4541 25Q2` 營益率 > 5% 但淨利率 < 0%）、以及跨 AI 環境自適應成檔協議（HTML Artifact / Python 出圖下載 / 純文字 Markdown + 單檔 HTML）。
+- 手機 `375×620` `#modalHeaderBar` 維持單列 `100dvh` 零切頂（精簡雙鈕文字 `⚡快篩` / `📑深研`、`＋比`、`K線`）。
+
 ## 歷史版本摘要
 - `v1.0`：點時市值法 4 年河流、200 分桶、4 盞排雷燈、`biz_profiles` 補齊。
 - `v1.1`：`100dvh` 手機防切頂抽屜、營建現金流黃燈細化、RS 綜合排序、自結 EPS 驚喜度與 `ajax_t56sb12`。
+- `v2.1`：`elite_leader` 業績標竿、四類產業存貨/合約負債防呆、CB 三重動態雷達、自結 EPS 跨季誠信與 3 秒定生死結論卡。

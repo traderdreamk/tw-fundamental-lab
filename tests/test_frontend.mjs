@@ -246,17 +246,17 @@ test("27. Mobile stockModal & compareModal use 100dvh flex drawer CSS", () => {
   assert.match(html, /id="compareModalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
 });
 
-test("28. v2.1 controls, version tags, and ?v=2.1 cache busting exist", () => {
+test("28. v2.2 controls, version tags, and ?v=2.2 cache busting exist", () => {
   const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
   assert.ok(linkMatch, "Missing #modalScreenerLink");
   assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
   assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
   assert.ok(html.includes('id="filterStrongRs"'));
   assert.ok(html.includes('id="sortSelect"'));
-  assert.ok(html.includes("v2.1"));
-  assert.ok(html.includes("assets/demo_bundle.js?v=2.1"));
-  assert.ok(html.includes("assets/app.js?v=2.1"));
-  assert.equal(manifest.name.includes("v2.1"), true);
+  assert.ok(html.includes("v2.2"));
+  assert.ok(html.includes("assets/demo_bundle.js?v=2.2"));
+  assert.ok(html.includes("assets/app.js?v=2.2"));
+  assert.equal(manifest.name.includes("v2.2"), true);
 });
 
 test("29. Sticky first column class present in CSS and all tables", () => {
@@ -493,6 +493,92 @@ test("53. demo_bundle.js includes v2.1 el column and elite_leader stats", () => 
   assert.equal(byCode.get("2330").el, 1);
   assert.equal(byCode.get("2881").el, 0);
 });
+
+// --- v2.2 雙模式 AI 研報複製引擎測試 ---
+
+test("54. buildHardDataSections produces consecutive Chinese section numbering without gaps", () => {
+  const cn = ["一", "二", "三", "四", "五", "六", "七", "八"];
+  const minimal = structuredClone(DEMO.details["2330"]);
+  delete minimal.dbs;
+  delete minimal.se;
+  delete minimal.sei;
+  minimal.cf = [{ date: "2027-01-14", topic: "Q4法說", pdf_url: "https://mopsov.twse.com.tw/nas/STR/2330.pdf" }];
+  const headings = EX.buildHardDataSections(minimal).filter((l) => l.startsWith("## "));
+  assert.equal(headings.length, 5);
+  headings.forEach((h, i) => assert.ok(h.startsWith(`## ${cn[i]}、`), `Expected ## ${cn[i]}、 but got ${h}`));
+
+  const deepHeadings = EX.buildHardDataSections(minimal, { includeDividends: true }).filter((l) => l.startsWith("## "));
+  assert.equal(deepHeadings.length, 6);
+  deepHeadings.forEach((h, i) => assert.ok(h.startsWith(`## ${cn[i]}、`), `Expected ## ${cn[i]}、 but got ${h}`));
+});
+
+test("55. buildDeepResearchPrompt includes 8 institutional chapters, 4 charts, honesty labels, and cross-AI A/B/C protocol", () => {
+  const prompt = EX.buildDeepResearchPrompt(DEMO.details["2330"]);
+  assert.ok(prompt.includes("Morgan Stanley / Goldman Sachs"));
+  assert.ok(prompt.includes("解除 400 字上限"));
+  for (const marker of [
+    "官方硬數據", "聯網公開資料（附來源與日期）", "分析師模型推估",
+    "封面摘要卡 Executive Summary",
+    "商業模式、護城河與台灣同業橫向對比表",
+    "營收動能與淡旺季突破解讀",
+    "獲利品質、三率拆解與現金流／存貨／擴產診斷",
+    "未來 1 年估值模型與 Bear / Base / Bull 三情境敏感度矩陣表",
+    "毒舌放空分析師踢館（Red Team Bear Case）",
+    "未來 3～6 個月催化劑日曆與交易員觀察手冊",
+    "圖 1", "圖 2", "圖 3", "圖 4",
+    "情況 A", "情況 B", "情況 C",
+    "#FAF9F6", "#141518", "@media print", "列印／存成 PDF",
+  ]) {
+    assert.ok(prompt.includes(marker), `Missing marker: ${marker}`);
+  }
+});
+
+test("56. buildDeepResearchPrompt switches Chapter 5 dynamically for CB vs non-CB stocks", () => {
+  const withCb = structuredClone(DEMO.details["8996"]);
+  withCb.dil = { cby: 5.0, cbd: 13.1, cbh: 0, cb_heavy: 0, cb_ex: 0, s130: 0, r130: 0, cb: [["45415", 3.0, 68.8, 109.3, "261222", 0, 3.0, 0.0, 0, 0]], spo: [] };
+  const pCb = EX.buildDeepResearchPrompt(withCb);
+  assert.ok(pCb.includes("【資本結構深度博弈：CB 稀釋與籌碼攻防專章】"));
+  assert.ok(pCb.includes("Fully Diluted EPS"));
+  assert.ok(pCb.includes("並疊加流通 CB 轉換價水平線"));
+
+  const noCb = structuredClone(DEMO.details["2330"]);
+  noCb.dil = null;
+  const pNoCb = EX.buildDeepResearchPrompt(noCb);
+  assert.ok(pNoCb.includes("【資本結構、5 年配息品質與董監籌碼穩定度】"));
+  assert.ok(!pNoCb.includes("【資本結構深度博弈：CB 稀釋與籌碼攻防專章】"));
+  assert.ok(!pNoCb.includes("並疊加流通 CB 轉換價水平線"));
+});
+
+test("57. buildDeepResearchPrompt auto-detects non-operating anomaly quarters like 25Q2", () => {
+  const sample = structuredClone(DEMO.details["2330"]);
+  sample.q = [["25Q1", 343507, 18.9, 6.4, 12.2, 0.62, 61696], ["25Q2", 407166, 24.7, 16.4, -9.5, -0.57, 4551]];
+  const prompt = EX.buildDeepResearchPrompt(sample);
+  assert.ok(prompt.includes("系統自動偵測到業外異常季度"));
+  assert.ok(prompt.includes("25Q2（營益率 16.4% vs 淨利率 -9.5%）"));
+  assert.ok(prompt.includes("還原常態本業獲利能力"));
+});
+
+test("58. Modal header exposes dual copy buttons with zero inline onclick handlers", () => {
+  assert.ok(html.includes('id="copyAiPromptBtn"'));
+  assert.ok(html.includes('id="copyDeepResearchBtn"'));
+  assert.ok(html.includes("30秒快篩"));
+  assert.ok(html.includes("外資深研報告"));
+  assert.ok(html.includes("跨 AI 自動成檔"));
+  assert.doesNotMatch(html, /\bonclick\s*=/i);
+  assert.ok(appJs.includes("buildDeepResearchPrompt(state.currentDetail)"));
+  assert.ok(appJs.includes("已複製外資深研報告 Prompt"));
+});
+
+test("59. buildDeepResearchPrompt includes 5Y dividend table and MOPS PDF URL", () => {
+  const sample = structuredClone(DEMO.details["2330"]);
+  sample.div = { st: 5, po: 42, y5: [[2026, 26.0, 0.0, 39, "261210"], [2025, 19.0, 0.0, 42, "251211"]] };
+  sample.cf = [{ date: "2026-10-15", topic: "Q3法說", pdf_url: "https://mopsov.twse.com.tw/nas/STR/233020261015M001.pdf" }];
+  const prompt = EX.buildDeepResearchPrompt(sample);
+  assert.ok(prompt.includes("近 5 年股利配息穩定度"));
+  assert.ok(prompt.includes("連續配息年數：**5 年**"));
+  assert.ok(prompt.includes("https://mopsov.twse.com.tw/nas/STR/233020261015M001.pdf"));
+});
+
 
 
 

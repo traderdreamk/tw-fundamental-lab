@@ -26,7 +26,7 @@
       if (meta) meta.setAttribute('content', mode === 'light' ? 'light' : 'dark');
     })();
   </script>
-  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v2.1｜tw-fundamental-lab</title>
+  <title>台股飆股 30 秒白話基本面・營收與估值翻譯機 v2.2｜tw-fundamental-lab</title>
   <meta name="theme-color" content="#050914" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -210,9 +210,9 @@
         <div class="min-w-0">
           <h1 class="text-sm sm:text-base font-bold tracking-tight truncate">
             台股飆股 30 秒白話基本面
-            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v2.1</span>
+            <span class="ml-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300">v2.2</span>
           </h1>
-          <p id="headerMetaText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">👑 業績標竿 · 四類產業存貨防呆 · CB三重雷達 · 3秒定生死結論卡 · 雙核AI簡報</p>
+          <p id="headerMetaText" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">👑 業績標竿 · CB三重雷達 · 3秒定生死結論卡 · ⚡30秒快篩＋📑外資深研報告</p>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
@@ -357,27 +357,33 @@
     <button id="clearCompareBtn" type="button" class="px-2 py-1 rounded-full bg-white/15 dark:bg-slate-900/10 hover:bg-white/25 transition">清除</button>
   </div>
 
-  <!-- 個股「30 秒白話體檢詳情」原生 Dialog（v2.1 手機 100dvh 零切頂 Flex 抽屜） -->
+  <!-- 個股「30 秒白話體檢詳情」原生 Dialog（v2.2 手機 100dvh 單列頂標零切頂 Flex 抽屜） -->
   <dialog id="stockModal" aria-labelledby="modalHeaderTitle" class="p-0 shadow-2xl">
-    <div id="modalHeaderBar" class="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
-      <div id="modalHeaderTitle" class="min-w-0 flex items-center gap-1.5 truncate">
-        <span class="font-bold text-base truncate">載入中…</span>
+    <div id="modalHeaderBar" class="shrink-0 flex items-center justify-between gap-1 sm:gap-2 px-2 sm:px-4 py-2 sm:py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+      <div id="modalHeaderTitle" class="min-w-0 flex items-center gap-1 sm:gap-1.5 truncate">
+        <span class="font-bold text-sm sm:text-base truncate">載入中…</span>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button id="toggleCompareFromModalBtn" type="button"
-                class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-xs font-semibold transition whitespace-nowrap">
-          ＋比較
+                class="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap">
+          <span class="sm:hidden">＋比</span><span class="hidden sm:inline">＋比較</span>
         </button>
         <button id="copyAiPromptBtn" type="button"
-                class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-sm transition whitespace-nowrap">
-          🤖 <span class="sm:hidden">AI</span><span class="hidden sm:inline">一鍵複製 AI 研報</span>
+                title="複製 400 字 30 秒雙核快篩 Prompt"
+                class="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-[11px] sm:text-xs font-semibold shadow-sm transition whitespace-nowrap">
+          ⚡<span class="sm:hidden">快篩</span><span class="hidden sm:inline"> 30秒快篩</span>
+        </button>
+        <button id="copyDeepResearchBtn" type="button"
+                title="複製外資級完整研究報告 Prompt（含 4 圖表與跨 AI 自動成檔／存 PDF 規則）"
+                class="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white text-[11px] sm:text-xs font-semibold shadow-sm transition whitespace-nowrap">
+          📑<span class="sm:hidden">深研</span><span class="hidden sm:inline"> 外資深研報告</span>
         </button>
         <a id="modalScreenerLink" href="https://traderdreamk.github.io/tw-stock-screener/" target="_blank" rel="noopener noreferrer"
-           class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium transition whitespace-nowrap">
-          📈 <span class="sm:hidden">K線</span><span class="hidden sm:inline">看 K 線籌碼</span>
+           class="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] sm:text-xs font-medium transition whitespace-nowrap">
+          📈<span class="sm:hidden">K線</span><span class="hidden sm:inline"> 看 K 線籌碼</span>
         </a>
         <button id="closeModalBtn" type="button" aria-label="關閉視窗"
-                class="p-1.5 rounded-lg hover:bg-slate-200/80 dark:hover:bg-slate-800 transition shrink-0">
+                class="p-1 sm:p-1.5 rounded-lg hover:bg-slate-200/80 dark:hover:bg-slate-800 transition shrink-0">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -411,7 +417,7 @@
        class="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-xl opacity-0 transition-opacity duration-200">
   </div>
 
-  <script src="assets/demo_bundle.js?v=2.1"></script>
-  <script src="assets/app.js?v=2.1"></script>
+  <script src="assets/demo_bundle.js?v=2.2"></script>
+  <script src="assets/app.js?v=2.2"></script>
 </body>
 </html>

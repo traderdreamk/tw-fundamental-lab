@@ -1,4 +1,4 @@
-/* tw-fundamental-lab v2.1 前端邏輯（自營級重度檢修＋30秒實戰減法：業績標竿・四類產業存貨防呆・CB三重雷達・自結誠信・3秒定生死結論卡） */
+/* tw-fundamental-lab v2.2 前端邏輯（雙模式 AI 研報引擎：30秒快篩＋外資級完整深度研究報告〔4圖表與跨AI成檔〕） */
 (function (root) {
   "use strict";
 
@@ -294,24 +294,34 @@
     };
   }
 
-  function buildAiReportPrompt(d) {
-    if (!d) return "";
+  const CN_SECTION_NUMS = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+
+  function buildHardDataSections(d, options = {}) {
+    if (!d) return [];
     const lines = [];
     const vs = buildVerdictStripSummary(d);
     const eliteTxt = d.el === 1 ? "👑 業績主升段標竿（通過四道嚴格門檻）" : "未入選業績標竿（一般分級）";
-    lines.push(`你現在是台股自營交易室的「雙核研究員」（同時兼具產業多頭專家與毒舌放空分析師視角）。請嚴格根據以下已驗證官方硬數據，幫我完成 **${d.c} ${d.n}**（${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in}）的 30 秒實戰作戰簡報：`);
-    lines.push("");
-    lines.push("## 一、基本盤、業績分級與估值溫度計");
-    lines.push(`- 現價：${d.px ?? "—"} 元（${formatPctSigned(d.chg, 2)}）｜市值：約 ${d.mc ?? "—"} 億｜RS：${d.rs ?? "—"}｜每股面額：${d.par_l || "10元"}${d.fx ? "（⚠️ 彈性面額非10元）" : ""}`);
-    lines.push(`- 系統白話定性：**${d.vd_l || "—"}**｜菁英分級：**${eliteTxt}**（${(d.rsn || []).join("；")}）`);
-    lines.push(`- 估值溫度計：**${d.val?.mode || "PE"} = ${d.val?.cur ?? "—"}x**，4年歷史位階 **${d.val?.pct ?? "尚無"}%**（${vs?.val?.zone || d.val?.zone || "—"}）— ${d.val?.why || ""}`);
+    let secIdx = 0;
+    const addSection = (title, bodyLines) => {
+      const cn = CN_SECTION_NUMS[secIdx] || String(secIdx + 1);
+      secIdx += 1;
+      lines.push("");
+      lines.push(`## ${cn}、${title}`);
+      lines.push(...bodyLines);
+    };
+
+    // 基本盤、業績分級與估值溫度計
+    const s1 = [];
+    s1.push(`- 現價：${d.px ?? "—"} 元（${formatPctSigned(d.chg, 2)}）｜市值：約 ${d.mc ?? "—"} 億｜流通股數：${d.sh ? `${Number(d.sh).toLocaleString("zh-TW")} 股` : "—"}｜RS：${d.rs ?? "—"}｜每股面額：${d.par_l || "10元"}${d.fx ? "（⚠️ 彈性面額非10元）" : ""}`);
+    s1.push(`- 系統白話定性：**${d.vd_l || "—"}**｜菁英分級：**${eliteTxt}**（${(d.rsn || []).join("；")}）`);
+    s1.push(`- 估值溫度計：**${d.val?.mode || "PE"} = ${d.val?.cur ?? "—"}x**，4年歷史位階 **${d.val?.pct ?? "尚無"}%**（${vs?.val?.zone || d.val?.zone || "—"}）— ${d.val?.why || ""}`);
     if (d.ref) {
-      lines.push(`- 歷史倍數參考價區間（非目標價）：便宜 ≤ ${d.ref.p25} 元｜中軸 ${d.ref.p50} 元 (${formatPctSigned(d.ref.u50)})｜偏熱 ≥ ${d.ref.p75} 元｜警戒 ${d.ref.p90} 元 (${formatPctSigned(d.ref.u90)})${d.ref.w ? ` ⚠️ ${d.ref.w}` : ""}`);
+      s1.push(`- 歷史倍數參考價區間（非目標價）：便宜 ≤ ${d.ref.p25} 元｜中軸 ${d.ref.p50} 元 (${formatPctSigned(d.ref.u50)})｜偏熱 ≥ ${d.ref.p75} 元｜警戒 ${d.ref.p90} 元 (${formatPctSigned(d.ref.u90)})${d.ref.w ? ` ⚠️ ${d.ref.w}` : ""}`);
     }
     if (d.seas && d.seas.med !== null && d.seas.med !== undefined) {
-      lines.push(`- 4年同月淡旺季：**${d.seas.tag}**（歷史同月 MoM 中位 ${formatPctSigned(d.seas.med)}，今年超季節 ${d.seas.d > 0 ? "+" : ""}${d.seas.d}pp）`);
+      s1.push(`- 4年同月淡旺季：**${d.seas.tag}**（歷史同月 MoM 中位 ${formatPctSigned(d.seas.med)}，今年超季節 ${d.seas.d > 0 ? "+" : ""}${d.seas.d}pp）`);
     }
-    lines.push(`- 主營業務：${d.biz || "（待補齊，請依官方產業與營收備註交叉研判）"}`);
+    s1.push(`- 主營業務：${d.biz || "（待補齊，請依官方產業與營收備註交叉研判）"}`);
     if (Array.isArray(d.ths) && d.ths.length) {
       const thParts = d.ths.map((tid) => {
         const th = d.subthemes?.[tid];
@@ -320,62 +330,67 @@
         const r20 = RRG_ZH[String(th.s20 || "").toLowerCase()]?.label || th.s20 || "—";
         return `${th.name}（5日RRG:${r5}／20日RRG:${r20}${th.chip ? `／${th.chip}` : ""}）`;
       });
-      lines.push(`- 所屬動能次題材 RRG：${thParts.join("；")}`);
+      s1.push(`- 所屬動能次題材 RRG：${thParts.join("；")}`);
     } else {
-      lines.push(`- 所屬動能次題材 RRG：無對應熱門次題材（屬官方「${d.in}」）`);
+      s1.push(`- 所屬動能次題材 RRG：無對應熱門次題材（屬官方「${d.in}」）`);
     }
+    addSection("基本盤、業績分級與估值溫度計", s1);
 
+    // 四類產業存貨 / 合約負債深度體檢
     if (d.dbs) {
       const clsMeta = DBS_CLASS_META[d.dbs.cls] || { label: `產業分流(${d.dbs.cls || "B"})` };
-      lines.push("");
-      lines.push("## 二、存貨 vs 合約負債深度體檢（四類產業防呆）& 真 FCF");
-      lines.push(`- 產業分流：**${clsMeta.label}**｜判定：**${d.dbs.l}**（${d.dbs.qk || ""}）— ${d.dbs.d}`);
+      const s2 = [];
+      s2.push(`- 產業分流：**${clsMeta.label}**｜判定：**${d.dbs.l}**（${d.dbs.qk || ""}）— ${d.dbs.d}`);
       if (d.dbs.cls === "C") {
-        lines.push("- 說明：金融業不適用製造業存貨與合約負債模型。");
+        s2.push("- 說明：金融業不適用製造業存貨與合約負債模型。");
       } else if (d.dbs.cls === "D") {
-        lines.push(`- 年報週轉天數：銷貨 ${d.dbs.id ?? "—"} 天｜收現 ${d.dbs.ad ?? "—"} 天`);
-        lines.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
+        s2.push(`- 年報週轉天數：銷貨 ${d.dbs.id ?? "—"} 天｜收現 ${d.dbs.ad ?? "—"} 天`);
+        s2.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
       } else {
         const gapTxt = d.dbs.gap !== undefined && d.dbs.gap !== null
           ? `｜剪刀差(存貨YoY−營收YoY)：${d.dbs.pgap !== undefined && d.dbs.pgap !== null ? `${formatPctSigned(d.dbs.pgap)} → ` : ""}${formatPctSigned(d.dbs.gap)}`
           : "";
-        lines.push(`- 存貨：${formatYiDirect(d.dbs.inv)}（QoQ ${formatPctSigned(d.dbs.iq)}／YoY ${formatPctSigned(d.dbs.iy)}）｜應收帳款：${formatYiDirect(d.dbs.ar)}${gapTxt}`);
-        lines.push(`- 合約負債（流動+非流動）：${formatYiDirect(d.dbs.cl)}（佔季營收 ${formatNum(d.dbs.cp, 1, "%")}／QoQ ${formatPctSigned(d.dbs.cq)}／YoY ${formatPctSigned(d.dbs.cy)}）`);
-        lines.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
+        s2.push(`- 存貨：${formatYiDirect(d.dbs.inv)}（QoQ ${formatPctSigned(d.dbs.iq)}／YoY ${formatPctSigned(d.dbs.iy)}）｜應收帳款：${formatYiDirect(d.dbs.ar)}${gapTxt}`);
+        s2.push(`- 合約負債（流動+非流動）：${formatYiDirect(d.dbs.cl)}（佔季營收 ${formatNum(d.dbs.cp, 1, "%")}／QoQ ${formatPctSigned(d.dbs.cq)}／YoY ${formatPctSigned(d.dbs.cy)}）`);
+        s2.push(`- ${d.dbs.cfk || d.dbs.qk} YTD 累計真 FCF：${formatYiDirect(d.dbs.fcf)}（OCF ${formatYiDirect(d.dbs.ocf)} - CapEx ${formatYiDirect(d.dbs.cap)}）`);
       }
+      addSection("存貨 vs 合約負債深度體檢（四類產業防呆）& 真 FCF", s2);
     }
 
-    lines.push("");
-    lines.push("## 三、近 3 個月營收動能、近 6 個月營收與官方備註原文");
+    // 近 3 個月營收動能、近 6 個月營收與官方備註原文
+    const s3 = [];
     const rev6 = (d.rev || []).slice(-6);
     const rev3YoY = rev6.slice(-3).map((r) => `${String(r[0]).replace(/^(\d{2})(\d{2})$/, "20$1-$2")} ${formatPctSigned(r[2])}`).join(" → ");
-    lines.push(`- 近 3 個月 YoY 軌跡：${rev3YoY || "—"}（3月均 ${formatPctSigned(d.rm?.y3)} vs 12月均 ${formatPctSigned(d.rm?.y12)}｜創 ${d.rm?.hi || 0} 月高）`);
+    s3.push(`- 近 3 個月 YoY 軌跡：${rev3YoY || "—"}（3月均 ${formatPctSigned(d.rm?.y3)} vs 12月均 ${formatPctSigned(d.rm?.y12)}｜創 ${d.rm?.hi || 0} 月高）`);
     for (const r of rev6) {
       const ymStr = String(r[0]).replace(/^(\d{2})(\d{2})$/, "20$1-$2");
-      lines.push(`- ${ymStr}：${formatYi(r[1])}｜YoY ${formatPctSigned(r[2])}｜MoM ${formatPctSigned(r[3])}`);
+      s3.push(`- ${ymStr}：${formatYi(r[1])}｜YoY ${formatPctSigned(r[2])}｜MoM ${formatPctSigned(r[3])}`);
     }
     if ((d.rn || []).length) {
-      lines.push("- 官方月營收備註原文：");
-      for (const n of d.rn.slice(0, 6)) lines.push(`  - [${n[0]}] ${n[1]}`);
+      s3.push("- 官方月營收備註原文：");
+      for (const n of d.rn.slice(0, 6)) s3.push(`  - [${n[0]}] ${n[1]}`);
     }
+    addSection("近 3 個月營收動能、近 6 個月營收與官方備註原文", s3);
 
-    lines.push("");
-    lines.push("## 四、近 8 季單季還原財報（已防分割假虧損）");
-    lines.push("| 季度 | 單季營收 | 毛利率 | 營益率 | 淨利率 | 還原EPS | 營業現金流 |");
-    lines.push("|---|---:|---:|---:|---:|---:|---:|");
+    // 近 8 季單季還原財報
+    const s4 = [];
+    s4.push("| 季度 | 單季營收 | 毛利率 | 營益率 | 淨利率 | 還原EPS | 營業現金流 |");
+    s4.push("|---|---:|---:|---:|---:|---:|---:|");
     for (const q of (d.q || []).slice(-8)) {
-      lines.push(`| ${q[0]} | ${formatYi(q[1])} | ${formatNum(q[2], 1, "%")} | ${formatNum(q[3], 1, "%")} | ${formatNum(q[4], 1, "%")} | ${formatNum(q[5], 2)} | ${formatYi(q[6])} |`);
+      s4.push(`| ${q[0]} | ${formatYi(q[1])} | ${formatNum(q[2], 1, "%")} | ${formatNum(q[3], 1, "%")} | ${formatNum(q[4], 1, "%")} | ${formatNum(q[5], 2)} | ${formatYi(q[6])} |`);
     }
+    addSection("近 8 季單季還原財報（已防分割假虧損）", s4);
 
-    lines.push("");
-    lines.push("## 五、四盞白話排雷燈、CB 三重雷達、現增與隔日沖警訊");
+    // 四盞白話排雷燈、CB 三重雷達、現增與隔日沖警訊
+    const s5 = [];
     const rk = d.rk || {};
-    lines.push(`- 現金流燈：[${rk.cash?.label || "—"}] ${rk.cash?.desc || ""}`);
-    lines.push(`- 本業純度燈：[${rk.pur?.label || "—"}] ${rk.pur?.desc || ""}`);
-    lines.push(`- 董監設質與賣股燈：[${rk.gov?.label || "—"}] ${rk.gov?.desc || ""}`);
-    lines.push(`- 財務壓力燈：[${rk.pre?.label || "—"}] ${rk.pre?.desc || ""}`);
+    s5.push(`- 現金流燈：[${rk.cash?.label || "—"}] ${rk.cash?.desc || ""}`);
+    s5.push(`- 本業純度燈：[${rk.pur?.label || "—"}] ${rk.pur?.desc || ""}`);
+    s5.push(`- 董監設質與賣股燈：[${rk.gov?.label || "—"}] ${rk.gov?.desc || ""}`);
+    s5.push(`- 財務壓力燈：[${rk.pre?.label || "—"}] ${rk.pre?.desc || ""}`);
     if (d.dil) {
-      if (d.dil.cby > 0) {
+      const cbList = Array.isArray(d.dil.cb) ? d.dil.cb : (Array.isArray(d.dil.cbs) ? d.dil.cbs : []);
+      if (d.dil.cby > 0 || cbList.length > 0) {
         const cbTags = [];
         if (d.dil.r130 === 2) cbTags.push(`🚨 觸發130%強制贖回(連${d.dil.s130}日)`);
         else if (d.dil.r130 === 1) cbTags.push(`⚡ 逼近130%贖回(連${d.dil.s130}/30日)`);
@@ -383,8 +398,8 @@
         if (d.dil.cb_ex) cbTags.push("除權息轉換價校準中");
         else if (!cbTags.length && d.dil.cb_note) cbTags.push(d.dil.cb_note);
         else if (!cbTags.length && d.dil.cbh) cbTags.push("⚠️ 高轉換套利賣壓區");
-        lines.push(`- 流通可轉債 CB：總餘額 ${d.dil.cby} 億（約佔市值 ${formatNum(d.dil.cbd, 1, "%")}）${cbTags.length ? `｜${cbTags.join("；")}` : ""}`);
-        for (const item of (d.dil.cb || [])) {
+        s5.push(`- 流通可轉債 CB：總餘額 ${d.dil.cby ?? "—"} 億（約佔市值 ${formatNum(d.dil.cbd, 1, "%")}）${cbTags.length ? `｜${cbTags.join("；")}` : ""}`);
+        for (const item of cbList) {
           const [bc, outYi, cpx, mpx, cs, _hot, issYi, convPct, s130, fl] = item;
           const isEx = Boolean((fl || 0) & 4);
           let premTxt = "";
@@ -397,36 +412,75 @@
           }
           const digTxt = convPct !== null && convPct !== undefined ? `｜已轉 ${convPct}%（餘額剩 ${(100 - Number(convPct)).toFixed(1)}%）` : "";
           const s130Txt = s130 > 0 ? `｜130%連 ${s130}/30日` : "";
-          lines.push(`  - ${bc}：餘 ${outYi}${issYi ? `/${issYi}` : ""} 億${digTxt}｜轉換價 ${cpx ?? "—"}｜CB市價 ${mpx ?? "—"}${premTxt}${s130Txt}｜起轉 ${cs || "—"}`);
+          s5.push(`  - ${bc}：餘 ${outYi}${issYi ? `/${issYi}` : ""} 億${digTxt}｜轉換價 ${cpx ?? "—"}｜CB市價 ${mpx ?? "—"}${premTxt}${s130Txt}｜起轉 ${cs || "—"}`);
         }
       }
       for (const sp of (d.dil.spo || [])) {
-        lines.push(`- 近期現金增資（${sp.t === "公" ? "公開申購撥券" : "原股東認購基準"}）：${sp.d}（${sp.days >= 0 ? `剩 ${sp.days} 天` : `已過 ${Math.abs(sp.days)} 天`}），承銷/認購價 ${sp.p ?? "—"} 元（折溢價 ${formatPctSigned(sp.disc)}）`);
+        s5.push(`- 近期現金增資（${sp.t === "公" ? "公開申購撥券" : "原股東認購基準"}）：${sp.d}（${sp.days >= 0 ? `剩 ${sp.days} 天` : `已過 ${Math.abs(sp.days)} 天`}），承銷/認購價 ${sp.p ?? "—"} 元（折溢價 ${formatPctSigned(sp.disc)}）`);
       }
     }
     if (d.dtw) {
-      lines.push(`- ⚠️ 跨站明日 09:00 純隔日沖高危名單：純隔日沖淨買 ${d.dtw.net ?? "—"} 億（${d.dtw.rsn || ""}）`);
+      s5.push(`- ⚠️ 跨站明日 09:00 純隔日沖高危名單：純隔日沖淨買 ${d.dtw.net ?? "—"} 億（${d.dtw.rsn || ""}）`);
     }
+    addSection("四盞白話排雷燈、CB 三重雷達、現增與隔日沖警訊", s5);
+
+    // 注意股自結 EPS 速報與歷史誠信兌現
     if ((d.se || []).length || d.sei) {
-      lines.push("");
-      lines.push("## 六、注意股自結 EPS 速報與歷史誠信兌現");
+      const sSe = [];
       if (d.sei?.tag) {
-        lines.push(`- 跨季誠信標籤：**${d.sei.tag}**（歷史比對 ${d.sei.qk}：自結折季 ${formatNum(d.sei.est, 2)} 元 vs 正式季報 ${formatNum(d.sei.act, 2)} 元）`);
+        sSe.push(`- 跨季誠信標籤：**${d.sei.tag}**（歷史比對 ${d.sei.qk}：自結折季 ${formatNum(d.sei.est, 2)} 元 vs 正式季報 ${formatNum(d.sei.act, 2)} 元）`);
       }
       for (const s of (d.se || [])) {
         const spLbl = s.span_label || "單月";
         const cmpTxt = s.last_q_eps !== null && s.last_q_eps !== undefined ? `｜vs 上季 ${s.last_q_key || ""} EPS ${formatNum(s.last_q_eps, 2)} 元` : "";
         const estTxt = s.est_q_eps !== null && s.est_q_eps !== undefined ? `｜換算單季 ${formatNum(s.est_q_eps, 2)} 元` : "";
-        lines.push(`- ${s.date} 公告 **${s.period}（${spLbl}）**：營收 ${s.rev_m ?? "—"} 百萬、EPS **${s.eps} 元**（YoY ${formatPctSigned(s.eps_yoy)}）${estTxt}${cmpTxt} ${s.surprise_tag || ""}`);
+        sSe.push(`- ${s.date} 公告 **${s.period}（${spLbl}）**：營收 ${s.rev_m ?? "—"} 百萬、EPS **${s.eps} 元**（YoY ${formatPctSigned(s.eps_yoy)}）${estTxt}${cmpTxt} ${s.surprise_tag || ""}`);
       }
+      addSection("注意股自結 EPS 速報與歷史誠信兌現", sSe);
     }
+
+    // 近 5 年股利配息穩定度（外資深研模式附帶）
+    if (options.includeDividends) {
+      const sDiv = [];
+      const y5 = Array.isArray(d.div?.y5) ? d.div.y5 : [];
+      if (y5.length) {
+        sDiv.push(`- 連續配息年數：**${d.div?.st ?? 0} 年**｜最新配息率：${d.div?.po !== null && d.div?.po !== undefined ? `${d.div.po}%` : "—"}`);
+        sDiv.push("| 年度 | 現金股利(元) | 股票股利(元) | 配息率 | 除權息/董事會日 |");
+        sDiv.push("|---|---:|---:|---:|---|");
+        for (const [yr, cash, stk, po, exD] of y5) {
+          sDiv.push(`| ${yr} | ${formatNum(cash, 2)} | ${stk > 0 ? formatNum(stk, 2) : "—"} | ${po !== null && po !== undefined ? `${po}%` : "—"} | ${exD || "—"} |`);
+        }
+      } else {
+        sDiv.push("- 近 5 年暫無股利發放紀錄。");
+      }
+      addSection("近 5 年股利配息穩定度", sDiv);
+    }
+
+    // 近期法說會摘要與官方 MOPS PDF 連結
     if ((d.cf || []).length) {
-      lines.push("");
-      lines.push("## 七、近期法說會摘要");
+      const sCf = [];
       for (const c of d.cf.slice(0, 3)) {
-        lines.push(`- ${c.date}：${c.topic || "法說會"} ${c.pdf_url ? `（簡報：${c.pdf_url}）` : ""}`);
+        const pdf = safeHttpUrl(c.pdf_url);
+        const vid = safeHttpUrl(c.video_url);
+        const ir = safeHttpUrl(c.ir_url);
+        const links = [
+          pdf ? `簡報 PDF：${pdf}` : "",
+          vid ? `影音：${vid}` : "",
+          ir ? `IR：${ir}` : "",
+        ].filter(Boolean).join("｜");
+        sCf.push(`- ${c.date}：${c.topic || "法說會"}${links ? `（${links}）` : ""}`);
       }
+      addSection("近期法說會摘要與官方簡報連結", sCf);
     }
+
+    return lines;
+  }
+
+  function buildAiReportPrompt(d) {
+    if (!d) return "";
+    const lines = [];
+    lines.push(`你現在是台股自營交易室的「雙核研究員」（同時兼具產業多頭專家與毒舌放空分析師視角）。請嚴格根據以下已驗證官方硬數據，幫我完成 **${d.c} ${d.n}**（${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in}）的 30 秒實戰作戰簡報：`);
+    lines.push(...buildHardDataSections(d));
     lines.push("");
     lines.push("## 強制輸出規則（務必嚴格遵守）");
     lines.push("- 語言與字數：**繁體中文（台灣股市口語）、嚴格限 400 字以內**。");
@@ -435,6 +489,71 @@
     lines.push("1. **【題材純度鑑定】**：交叉比對主營業務與官方營收備註原文，明確給出「真受惠龍頭／二線跟風／純蹭題材」三選一與一句硬證據（禁止兩邊押寶）。");
     lines.push("2. **【放空分析師踢館：3 個致命破綻】**：強制扮演空頭研究員，只針對上述財報、估值、存貨/FCF、CB/現增或籌碼數據，直接挑出 3 個最可能讓追高者套牢的具體破綻。");
     lines.push("3. **【明日操作 2 個觀察錨點】**：列出 2 個明天盤中／盤後可直接驗證的硬條件（明確數字、價位倍數或事件日）。");
+    return lines.join("\n");
+  }
+
+  function buildDeepResearchPrompt(d) {
+    if (!d) return "";
+    const cbList = Array.isArray(d.dil?.cbs) && d.dil.cbs.length
+      ? d.dil.cbs
+      : (Array.isArray(d.dil?.cb) ? d.dil.cb : []);
+    const hasCb = cbList.length > 0 || Number(d.dil?.cby || 0) > 0;
+
+    // 偵測近 8 季業外／匯損異常季度（如 4541 25Q2 營益率 16.4% vs 淨利率 -9.5%）
+    const nonOpAnomalies = [];
+    for (const q of (d.q || []).slice(-8)) {
+      const qk = q[0];
+      const om = q[3];
+      const nm = q[4];
+      if (om !== null && om !== undefined && nm !== null && nm !== undefined && Number.isFinite(Number(om)) && Number.isFinite(Number(nm))) {
+        const omN = Number(om);
+        const nmN = Number(nm);
+        if ((omN > 5 && nmN < 0) || (omN < -5 && nmN > 0)) {
+          nonOpAnomalies.push(`${qk}（營益率 ${omN.toFixed(1)}% vs 淨利率 ${nmN.toFixed(1)}%）`);
+        }
+      }
+    }
+
+    const lines = [];
+    lines.push(`你現在是頂級外資賣方投行（Morgan Stanley / Goldman Sachs 水準）與台股自營部聯合首席研究員。請根據以下已驗證官方硬數據（並於環境支援時主動聯網查證最新公開資訊），為 **${d.c} ${d.n}**（${d.m === "TWSE" ? "上市" : "上櫃"}／${d.in}）撰寫一份**機構級完整深度研究報告**（繁體中文台灣股市用語、徹底解除 400 字上限，禁止空話套話）。`);
+    lines.push(...buildHardDataSections(d, { includeDividends: true }));
+
+    lines.push("");
+    lines.push("## 外部聯網補證與誠實紀律");
+    lines.push("- **聯網補證優先順序**：若你具備聯網搜尋能力，請主動查詢：① 最新法說會重點（優先讀取上方附帶之官方 MOPS PDF 連結）、② 關鍵上下游與主要大客戶、③ 2～3 家台灣同業最新估值與毛利/成長率橫向對比、④ 近期重大新聞／擴產／訂單動態。");
+    lines.push("- **資料來源嚴格標記**：報告內每項關鍵數據與論點必須明確區分並標註來源標籤：**「官方硬數據」**、**「聯網公開資料（附來源與日期）」**、**「分析師模型推估」**。查無公開來源者直接寫「待查證」，絕不憑空捏造數字。");
+
+    lines.push("");
+    lines.push("## 必備 8 大外資投行章節（請完整撰寫，勿省略）");
+    lines.push("1. **封面摘要卡 Executive Summary**：明確評級（強力買進／區間操作／中性觀望／避開）、核心投資論點（3 點硬證據）、關鍵財務與估值速查表。");
+    lines.push("2. **商業模式、護城河與台灣同業橫向對比表**：拆解營收與毛利結構、關鍵客戶與產業鏈定位、與 2～3 家台灣同業的毛利率／營收 YoY／PE 或 PB 對比表。");
+    lines.push("3. **營收動能與淡旺季突破解讀**：結合近 6 個月營收、官方備註與 4 年同月淡旺季中位數，推演最新單季營收與獲利落點（區分真實成長 vs 基期/季節效應）。");
+    if (nonOpAnomalies.length) {
+      lines.push(`4. **獲利品質、三率拆解與現金流／存貨／擴產診斷**：解析毛利率、營益率與淨利率變化、存貨/合約負債與真 FCF。**⚠️ 系統自動偵測到業外異常季度：${nonOpAnomalies.join("、")}——本章必須深度拆解業外損益／匯損／一次性干擾，並還原常態本業獲利能力。**`);
+    } else {
+      lines.push("4. **獲利品質、三率拆解與現金流／存貨／擴產診斷**：解析近 8 季毛利率、營益率、淨利率趨勢與營業槓桿，搭配四類產業分流之存貨／合約負債與 YTD 真 FCF 判斷獲利含金量與擴產循環。");
+    }
+    if (hasCb) {
+      lines.push("5. **【資本結構深度博弈：CB 稀釋與籌碼攻防專章】**：針對上述流通 CB（發行總額、尚餘餘額、轉換價、CB 市價、起轉日與 130% 連續交易日），強制精算**全部轉換後之股本稀釋幅度與完全稀釋 EPS（Fully Diluted EPS）**，並推演轉換價套利壓力帶 vs 130% 強制贖回逼轉劇本。");
+    } else {
+      lines.push("5. **【資本結構、5 年配息品質與董監籌碼穩定度】**：剖析近 5 年現金/股票股利穩定度與配息率、自由現金流對股利覆蓋度、以及董監設質比與內部人申報轉讓對籌碼的實質影響。");
+    }
+    lines.push("6. **未來 1 年估值模型與 Bear / Base / Bull 三情境敏感度矩陣表**：列出假設條件、預估 EPS × 本益比（或 PB/PSR）推演區間與對應上/下行幅度（務必明確標註「非投資建議，僅供研究情境模擬」）。");
+    lines.push("7. **毒舌放空分析師踢館（Red Team Bear Case）**：強制切換空頭視角，只針對硬數據挑出 **4 個最致命的破綻**，並為每個論點訂出**明確的證偽與止損觀察條件**。");
+    lines.push("8. **未來 3～6 個月催化劑日曆與交易員觀察手冊**：整理法說會、營收公布、財報開獎、除權息／CB 起轉與贖回觀察點，並給出可執行的操作檢查清單。");
+
+    lines.push("");
+    lines.push("## 必附 4 張視覺化圖表規格（嚴格基於上方真實數據）");
+    lines.push("- **圖 1**：近 8 季單季營收（長條柱）× 毛利率／營益率／淨利率（折線）雙軸圖。");
+    lines.push("- **圖 2**：近 6 個月月營收（長條柱）× YoY%（折線）動能圖。");
+    lines.push(`- **圖 3**：估值河流定位圖（標示現價、便宜 P25 / 中軸 P50 / 偏熱 P75 / 警戒 P90${hasCb ? "，並疊加流通 CB 轉換價水平線" : ""}）。`);
+    lines.push("- **圖 4**：Bear / Base / Bull 三情境 EPS × 本益比估值敏感度矩陣圖表（熱力色塊或分組長條）。");
+
+    lines.push("");
+    lines.push("## 跨 AI 環境自適應「出圖＋文件檔」交付協議（請自動偵測你所在環境並擇一執行）");
+    lines.push("- **情況 A（支援 HTML Artifact / Canvas，如 Claude Artifacts、Gemini Canvas）**：請直接產出**單檔自包含 HTML 機構研究報告**，採用 Quiet Luxury 投行排版（白底 `#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`），內嵌 Chart.js 或純 SVG 繪製上述 **4 張真實數據圖表**，並內建 `@media print` A4 分頁樣式與一鍵「列印／存成 PDF」按鈕。");
+    lines.push("- **情況 B（支援 Python 執行與檔案下載，如 ChatGPT Code Interpreter）**：請用 Python 繪製 **4 張高解析度繁體中文圖表**並打包輸出可直接下載的 `.html`（或 `.pdf`）完整研究報告文件檔，同時於對話中提供精華摘要。");
+    lines.push("- **情況 C（純文字環境）**：請輸出完整 **8 大章節專業 Markdown**（含完整表格與 Mermaid 圖表），並於文末附上可獨立存成 `.html`（瀏覽器雙擊即看含 4 圖與一鍵存 PDF）的完整單檔 HTML 程式碼。");
     return lines.join("\n");
   }
 
@@ -526,7 +645,9 @@
     formatRefPriceSummary,
     buildVerdictStripSummary,
     buildPersonalEcoSummary,
+    buildHardDataSections,
     buildAiReportPrompt,
+    buildDeepResearchPrompt,
     decodeIndexRows,
     computeCompositeScore,
     sortStockRows,
@@ -923,10 +1044,12 @@
     const modalBtn = document.getElementById("toggleCompareFromModalBtn");
     if (modalBtn && state.currentDetail) {
       const has = state.compareCodes.includes(state.currentDetail.c);
-      modalBtn.textContent = has ? "✓ 已加入比較" : "＋比較";
+      modalBtn.innerHTML = has
+        ? '<span class="sm:hidden">✓已加</span><span class="hidden sm:inline">✓ 已加入比較</span>'
+        : '<span class="sm:hidden">＋比</span><span class="hidden sm:inline">＋比較</span>';
       modalBtn.className = has
-        ? "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold transition whitespace-nowrap"
-        : "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-xs font-semibold transition whitespace-nowrap";
+        ? "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-sky-600 text-white text-[11px] sm:text-xs font-semibold transition whitespace-nowrap"
+        : "inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap";
     }
     document.querySelectorAll("[data-compare-code]").forEach((cb) => {
       cb.checked = state.compareCodes.includes(cb.getAttribute("data-compare-code"));
@@ -2368,7 +2491,14 @@
       if (!state.currentDetail) return;
       const prompt = buildAiReportPrompt(state.currentDetail);
       const ok = await copyText(prompt);
-      showToast(ok ? "已複製 v2.1 雙核 AI 研報 Prompt，貼到 Gemini / ChatGPT 即可 30 秒實戰解讀！" : "複製失敗，請手動選取內容");
+      showToast(ok ? "✅ 已複製 30 秒快篩 Prompt（400 字雙核簡報），貼至 AI 即可解讀！" : "複製失敗，請手動選取內容");
+    });
+
+    document.getElementById("copyDeepResearchBtn")?.addEventListener("click", async () => {
+      if (!state.currentDetail) return;
+      const prompt = buildDeepResearchPrompt(state.currentDetail);
+      const ok = await copyText(prompt);
+      showToast(ok ? "✅ 已複製外資深研報告 Prompt（可貼至 Gemini Canvas / Claude / ChatGPT 產出含圖表報告檔）" : "複製失敗，請手動選取內容");
     });
 
     // 支援手機實體返回鍵直接關閉 Modal / 比較器

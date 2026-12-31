@@ -1,7 +1,7 @@
 # AGENTS.md — `tw-fundamental-lab` 開發與治理規範
 
 ## 1. 專案定位與嚴格隔離
-- 本庫為個人台股生態鏈第 4 站：**`tw-fundamental-lab`（台股飆股 30 秒白話基本面・營收＆估值翻譯機 v2.0）**。
+- 本庫為個人台股生態鏈第 4 站：**`tw-fundamental-lab`（台股飆股 30 秒白話基本面・營收＆估值翻譯機 v2.2）**。
 - 純靜態 `0 元/月` 架構：Python 3.11+ + GitHub Actions + GitHub Pages（免付費 API Key）。
 - **嚴格隔離鐵律**：開發與自動排程僅允許寫入 `traderdreamk/tw-fundamental-lab`；對 `tw-stock-screener`、`tw-backtest-lab`、`tw-macro-pulse` 僅限唯讀參考或淺抓至 `_ext/`（已被 `.gitignore` 忽略）。
 
