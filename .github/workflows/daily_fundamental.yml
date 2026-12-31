@@ -128,11 +128,38 @@ jobs:
           SC_TD="${{ steps.fetch_daily.outputs.sc_td }}"
           FORCE="${{ inputs.force_buckets }}"
           if [ "$FORCE" != "true" ] && [ -n "$PREV_TD" ] && [ "$PREV_TD" = "$SC_TD" ] && git diff --quiet data/raw/; then
-            echo "台灣休市日或無新資料變更（trade_date=$SC_TD 且 data/raw 未變動），優雅跳過重建與 commit"
-            echo "### 每日盤後更新" >> "$GITHUB_STEP_SUMMARY"
-            echo "- 台灣休市日或無新資料變更（\`trade_date=$SC_TD\`），優雅跳過重建與 commit。" >> "$GITHUB_STEP_SUMMARY"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            FORCE_REASON=$(python - "$PREV_TD" "$SC_TD" <<'PY'
+          import json, os, sys
+          from datetime import datetime, timedelta, timezone
+
+          prev_td, sc_td = sys.argv[1], sys.argv[2]
+          tw_tz = timezone(timedelta(hours=8))
+          idx = json.load(open("data/fundamental_index.json", encoding="utf-8")) if os.path.exists("data/fundamental_index.json") else {}
+          pulse_path = "_ext/pulse/data/api/market_pulse_api.json"
+          pulse_td = json.load(open(pulse_path, encoding="utf-8")).get("trade_date", "") if os.path.exists(pulse_path) else ""
+          idx_pulse_d = ((idx.get("pulse_banner") or {}).get("d")) or ""
+          updated_at = str(idx.get("updated_at") or "").strip()
+
+          if pulse_td and idx_pulse_d < pulse_td:
+              print(f"pulse_banner.d({idx_pulse_d or '空'}) 落後於 market_pulse_api.json({pulse_td})")
+          elif updated_at:
+              try:
+                  dt_tw = datetime.fromisoformat(updated_at.replace("Z", "+00:00")).astimezone(tw_tz)
+                  if dt_tw.strftime("%Y-%m-%d") == prev_td and dt_tw.hour < 21:
+                      print(f"fundamental_index.json 更新於當日早於 21:00 TST({dt_tw.strftime('%Y-%m-%d %H:%M')})")
+              except ValueError:
+                  pass
+          PY
+            )
+            if [ -n "$FORCE_REASON" ]; then
+              echo "觸發晚間重建閘門，強制不跳過（skip=false）：$FORCE_REASON"
+            else
+              echo "台灣休市日或無新資料變更（trade_date=$SC_TD 且 data/raw 未變動），優雅跳過重建與 commit"
+              echo "### 每日盤後更新" >> "$GITHUB_STEP_SUMMARY"
+              echo "- 台灣休市日或無新資料變更（\`trade_date=$SC_TD\`），優雅跳過重建與 commit。" >> "$GITHUB_STEP_SUMMARY"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
           TW_DOW=$(TZ=Asia/Taipei date +%u)

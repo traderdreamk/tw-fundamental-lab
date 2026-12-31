@@ -2,8 +2,8 @@ name: 分批補齊活躍股深度存貨/合約負債/CapEx（自動煞車）
 
 on:
   schedule:
-    # 每 6 小時自動補抓一批活躍動能股（t164sb03/05），當季補滿後自動煞車不 commit
-    - cron: '35 */6 * * *'
+    # 台灣時間 01:35 與 07:35（UTC 17:35, 23:35）補抓活躍動能股，避開下午～晚間接力時段；當季補滿後自動煞車不 commit
+    - cron: '35 17,23 * * *'
   workflow_dispatch:
     inputs:
       max_minutes:

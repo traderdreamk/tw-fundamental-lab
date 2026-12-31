@@ -2,8 +2,8 @@ name: 分批補齊主營業務簡介（自動煞車）
 
 on:
   schedule:
-    # 每 4 小時自動補抓一批，全市場補滿後自動煞車不 commit
-    - cron: '15 */4 * * *'
+    # 每週日台灣時間 04:15（UTC 週日 20:15）低頻巡檢新上市櫃公司，全市場補滿後自動煞車不 commit
+    - cron: '15 20 * * 0'
   workflow_dispatch:
     inputs:
       run_rev_backfill:
