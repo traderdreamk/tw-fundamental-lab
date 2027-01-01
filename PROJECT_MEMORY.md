@@ -30,7 +30,8 @@
 - **獨立工具頁 `report-pdf.html`（零後端 / `data/` / 姊妹站異動）**：`index.html` 頂部操作區新增 `📄 研報轉PDF` 入口；支援一鍵讀取剪貼簿、手動貼上（自動剝除 ```` ```html ```` 圍欄）與匯入 `.html` 檔。
 - **無沙盒主文件列印架構**：預覽採無 `sandbox` 之同源 `iframe`，點擊「🖨️ 一鍵存成 PDF」時自動將報告內所有 `<canvas>` 圖表轉高解析度 PNG `<img>` 快照，鏡像至主文件 `#printMirrorRoot`（`@media print` 隱藏 `.no-print` 工具列與套用 A4 `break-inside: avoid`），徹底破解 Gemini Canvas / Claude Artifact 沙盒封鎖與圖表空白問題；並支援「☀️ 白底紙本模式」與獨立 `.html` 下載。
 - **獨立 IndexedDB 私人研報書櫃**：採用 `tw_fund_reports_v1` 儲存收藏之報告 HTML（絕不寫入 `localStorage`，僅沿用 `tw_fund_theme`），支援一鍵重開檢視、頁內雙步驟確認刪除（零 `confirm()`）與顯示篇數／容量。
-- **雙深度 Prompt 沙盒防呆微調**：維持原有機構級專業章節與深度不變，僅微調 `buildDeepResearchPrompt()` 與 `buildComparePkPrompt()` 的「情況 A」為預設淺色紙本＋深淺切換鈕、圖表優先原生 SVG（Chart.js 須掛載 `beforeprint` 轉圖）、以及頂部「沙盒智慧偵測列印鈕」（`window.self !== window.top` 即刻彈出頁內引導提示）。
+- **雙深度 Prompt 沙盒防呆微調**：維持原有機構級專業章節與深度不變，僅微調 `buildDeepResearchPrompt()` 與 `buildComparePkPrompt()` 的「情況 A」為預設淺色紙本＋深淺切換鈕、**圖表防空白鐵律（嚴禁 `<canvas>`／外部 Chart.js CDN，強制純原生內嵌 `<svg viewBox="0 0 800 320">` 向量圖）**、以及頂部「沙盒智慧偵測列印鈕」（`window.self !== window.top` 即刻彈出頁內引導提示）。
+- **Android Chrome PDF 空白圖表根因修復**：實測 `1815` PDF 發現 `<canvas>` 轉 PNG 存在 `img.decode()` 未完成、`Chart.js` 動畫未定格、以及 `1800ms` 提早清空 `#printMirrorRoot` 三大競態；已將 `prepareAndPrintPdf()` 改為 `async`（`inst.stop(); inst.update("none")`、`await img.decode()`、雙 `requestAnimationFrame`、清理計時放寬至 `60000ms` 並強制白底去深色邊框）。
 
 ## 歷史版本摘要
 - `v1.0`：點時市值法 4 年河流、200 分桶、4 盞排雷燈、`biz_profiles` 補齊。

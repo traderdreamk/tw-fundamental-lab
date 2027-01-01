@@ -671,7 +671,7 @@ test("64. #stockModal exposes +PK toggle button matching v2.3 compact mobile lab
 
 // --- v2.3.1 外資研報閱讀＆真 PDF 輸出神器 ＋ 沙盒列印防呆測試 ---
 
-test("65. Both deep research prompts enforce light paper default, SVG/beforeprint, and sandbox-smart print button", () => {
+test("65. Both deep research prompts enforce light paper default, pure inline SVG (forbid canvas/CDN), and sandbox-smart print button", () => {
   const deep = EX.buildDeepResearchPrompt(DEMO.details["2330"]);
   const pk = EX.buildComparePkPrompt([DEMO.details["2330"], DEMO.details["8996"]]);
   for (const [label, p] of [["deep", deep], ["pk", pk]]) {
@@ -680,7 +680,10 @@ test("65. Both deep research prompts enforce light paper default, SVG/beforeprin
       "#FFFFFF",
       "#F6F5F1",
       "一鍵深淺主題切換鈕",
-      "原生高解析度內嵌 SVG",
+      "圖表防空白鐵律",
+      "嚴禁使用 `<canvas>`",
+      "svg viewBox=\"0 0 800 320\"",
+      "animation: false",
       "beforeprint",
       "沙盒智慧偵測列印鈕",
       "window.self !== window.top",
@@ -695,7 +698,7 @@ test("65. Both deep research prompts enforce light paper default, SVG/beforeprin
   }
 });
 
-test("66. report-pdf.html exists with noindex, code-fence stripping, print isolation, and IndexedDB tw_fund_reports_v1", () => {
+test("66. report-pdf.html exists with noindex, code-fence stripping, async img.decode print isolation, and IndexedDB tw_fund_reports_v1", () => {
   const reportPdfPath = path.join(ROOT, "report-pdf.html");
   assert.ok(fs.existsSync(reportPdfPath), "Missing report-pdf.html");
   const rHtml = fs.readFileSync(reportPdfPath, "utf8");
@@ -705,6 +708,9 @@ test("66. report-pdf.html exists with noindex, code-fence stripping, print isola
   assert.ok(rHtml.includes(".no-print"));
   assert.ok(rHtml.includes("break-inside: avoid"));
   assert.ok(rHtml.includes("toDataURL(\"image/png\")"));
+  assert.ok(rHtml.includes("img.decode()"));
+  assert.ok(rHtml.includes('inst.update("none")'));
+  assert.ok(rHtml.includes("60000"));
   assert.ok(rHtml.includes("#printMirrorRoot"));
   assert.ok(rHtml.includes("btnPaperMode"));
   assert.ok(rHtml.includes("btnDownloadHtml"));

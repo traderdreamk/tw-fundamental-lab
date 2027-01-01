@@ -501,8 +501,8 @@
         return true;
       }
 
-      // 列印前將 iframe 內所有 <canvas> 轉高解析度 PNG <img> 快照，並寫入主文件 #printMirrorRoot 呼叫 window.print()
-      function prepareAndPrintPdf() {
+      // 列印前將 iframe 內所有 <canvas> 轉高解析度 PNG <img> 快照，等待解碼完成後再以主文件呼叫 window.print()
+      async function prepareAndPrintPdf() {
         if (!currentHtml) {
           showToast("請先貼上或匯入 HTML 報告");
           return;
@@ -511,12 +511,21 @@
         const mirror = document.getElementById("printMirrorRoot");
         if (!frame || !mirror) return;
 
+        // 清除前一次可能殘留的列印資源
+        const oldStyle = document.getElementById("activePrintReportStyle");
+        if (oldStyle) oldStyle.remove();
+
         const restoredCanvases = [];
         const injectedSnapshots = [];
         let printStyleEl = null;
+        let cleanedUp = false;
+        let fallbackTimer = null;
         const origTitle = document.title;
 
         const cleanupAfterPrint = () => {
+          if (cleanedUp) return;
+          cleanedUp = true;
+          if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
           window.removeEventListener("afterprint", cleanupAfterPrint);
           document.title = origTitle;
           mirror.innerHTML = "";
@@ -530,21 +539,51 @@
 
         try {
           const doc = frame.contentDocument;
+          const win = frame.contentWindow;
           if (!doc || !doc.body) {
             showToast("預覽尚未完成載入，請稍後再試");
             return;
           }
 
-          // 1. 將每個 <canvas> 轉成靜態 PNG <img> 快照，徹底解決列印 PDF 時圖表變空白
+          // 0. 若報告使用 Chart.js，強制停止動畫並立即完成最終幀繪製（避免抓到空白第 0 幀）
+          try {
+            if (win?.Chart) {
+              if (typeof win.Chart.getChart === "function") {
+                doc.querySelectorAll("canvas").forEach((c) => {
+                  const inst = win.Chart.getChart(c);
+                  if (inst) {
+                    try { inst.stop(); inst.update("none"); } catch (_e) {}
+                  }
+                });
+              } else if (win.Chart.instances) {
+                Object.values(win.Chart.instances).forEach((inst) => {
+                  try { inst.stop(); inst.update("none"); } catch (_e) {}
+                });
+              }
+            }
+          } catch (_e) {}
+
+          // 1. 將每個 <canvas> 轉成靜態高解析度 PNG <img> 快照，徹底解決列印 PDF 時圖表變空白
           const canvases = Array.from(doc.querySelectorAll("canvas"));
+          let blankCanvasCount = 0;
           canvases.forEach((canvas) => {
             try {
+              const rect = canvas.getBoundingClientRect();
+              if (!canvas.width || !canvas.height) {
+                blankCanvasCount += 1;
+                return;
+              }
               const dataUrl = canvas.toDataURL("image/png");
+              if (!dataUrl || dataUrl === "data:," || dataUrl.length < 120) {
+                blankCanvasCount += 1;
+                return;
+              }
               const img = doc.createElement("img");
               img.className = "pdf-canvas-snapshot";
               img.src = dataUrl;
               img.alt = canvas.getAttribute("aria-label") || "圖表快照";
-              const rect = canvas.getBoundingClientRect();
+              img.setAttribute("width", String(Math.round(rect.width || canvas.width)));
+              img.setAttribute("height", String(Math.round(rect.height || canvas.height)));
               img.style.width = rect.width ? `${Math.round(rect.width)}px` : "100%";
               img.style.maxWidth = "100%";
               img.style.height = "auto";
@@ -554,10 +593,12 @@
               injectedSnapshots.push(img);
               restoredCanvases.push({ canvas, prevDisplay: canvas.style.display });
               canvas.style.display = "none";
-            } catch (_e) {}
+            } catch (_e) {
+              blankCanvasCount += 1;
+            }
           });
 
-          // 2. 蒐集報告內 <style> 並套用分頁保護（break-inside: avoid）
+          // 2. 蒐集報告內 <style> 並過濾外層深色邊框，套用 A4 分頁保護（break-inside: avoid）
           const collectedCss = [];
           doc.querySelectorAll("style").forEach((st) => {
             if (st.id === "ql-paper-override") return;
@@ -565,7 +606,32 @@
           });
           printStyleEl = document.createElement("style");
           printStyleEl.id = "activePrintReportStyle";
-          printStyleEl.textContent = `@media print { ${collectedCss.join("\n")} ${paperMode ? buildPaperOverrideCss() : ""} }`;
+          printStyleEl.textContent = `
+            @media print {
+              html, body {
+                background: #FFFFFF !important;
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+              #printMirrorRoot {
+                background: #FFFFFF !important;
+                padding: 0 !important;
+                margin: 0 !important;
+              }
+              #printMirrorRoot svg {
+                max-width: 100% !important;
+                height: auto !important;
+                display: block !important;
+              }
+              ${collectedCss.join("\n")}
+              ${paperMode ? buildPaperOverrideCss() : ""}
+              html, body {
+                background: #FFFFFF !important;
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+            }
+          `;
           document.head.appendChild(printStyleEl);
 
           // 3. 將去腳本之純淨 DOM（含原生 SVG 與 PNG <img> 快照）鏡像至主文件列印根節點
@@ -575,12 +641,31 @@
           if (paperMode) mirror.classList.add("paper-print-mode");
           else mirror.classList.remove("paper-print-mode");
 
-          // 4. 暫切 document.title 作為 PDF 預設檔名，並以無沙盒主文件呼叫 window.print()
+          // 4. 關鍵修復：等待所有 PNG <img> 快照解碼完成（解決 Android Chrome / Skia PDF 空白圖表）
+          const mirrorImgs = Array.from(mirror.querySelectorAll("img"));
+          if (mirrorImgs.length) {
+            await Promise.race([
+              Promise.all(mirrorImgs.map((img) => {
+                if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+                return typeof img.decode === "function"
+                  ? img.decode().catch(() => {})
+                  : new Promise((res) => { img.onload = res; img.onerror = res; });
+              })),
+              new Promise((res) => setTimeout(res, 1500)),
+            ]);
+          }
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+
+          if (blankCanvasCount > 0) {
+            showToast(`⚠️ 偵測到 ${blankCanvasCount} 張 Canvas 圖表尚未繪製（建議改用純 SVG 版報告避免空白）`);
+          }
+
+          // 5. 暫切 document.title 作為 PDF 預設檔名，並以無沙盒主文件呼叫 window.print()
           document.title = sanitizeFilename(currentTitle);
           window.addEventListener("afterprint", cleanupAfterPrint);
           window.print();
-          // 防止部分行動瀏覽器未觸發 afterprint 造成 DOM 殘留
-          setTimeout(cleanupAfterPrint, 1800);
+          // Android Chrome 的 window.print() 為非同步，放寬安全清理時間避免預覽尚未完成就清掉鏡像圖表
+          fallbackTimer = setTimeout(cleanupAfterPrint, 60000);
         } catch (err) {
           cleanupAfterPrint();
           showToast(`列印準備失敗：${err?.message || err}`);
