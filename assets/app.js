@@ -468,7 +468,7 @@
           vid ? `影音：${vid}` : "",
           ir ? `IR：${ir}` : "",
         ].filter(Boolean).join("｜");
-        sCf.push(`- ${c.date}：${c.topic || "法說會"}${links ? `（${links}）` : ""}`);
+        sCf.push(`- ${c.date || c.dt || "近期"}：${c.topic || "法說會"}${links ? `（${links}）` : ""}`);
       }
       addSection("近期法說會摘要與官方簡報連結", sCf);
     }
@@ -551,7 +551,7 @@
 
     lines.push("");
     lines.push("## 跨 AI 環境自適應「出圖＋文件檔」交付協議（請自動偵測你所在環境並擇一執行）");
-    lines.push("- **情況 A（支援 HTML Artifact / Canvas，如 Claude Artifacts、Gemini Canvas）**：請直接產出**單檔自包含 HTML 機構研究報告**，採用 Quiet Luxury 投行排版（白底 `#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`），內嵌 Chart.js 或純 SVG 繪製上述 **4 張真實數據圖表**，並內建 `@media print` A4 分頁樣式與一鍵「列印／存成 PDF」按鈕。");
+    lines.push("- **情況 A（支援 HTML Artifact / Canvas，如 Claude Artifacts、Gemini Canvas）**：請直接產出**單檔自包含 HTML 機構研究報告**，預設採用 **Quiet Luxury 淺色紙本排版（白底 `#FFFFFF`／暖白 `#F6F5F1`、`#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`）並附一鍵深淺主題切換鈕**。上述 **4 張真實數據圖表**優先採用**原生高解析度內嵌 SVG**（若使用 Chart.js，必須同時掛載 `beforeprint` 事件將 `<canvas>` 轉為靜態圖，避免列印 PDF 時空白）；內建 `@media print` A4 分頁防切斷樣式（`break-inside: avoid`）。頂部「列印／存成 PDF」按鈕須實作為**「沙盒智慧偵測列印鈕」**：點擊時偵測若處於受限 `iframe`（`window.self !== window.top`），除嘗試呼叫 `window.print()` 外，**立即彈出頁內提示條**提醒：「`若 Gemini 預覽環境限制列印，請點右上角「複製程式碼」貼至【研報轉 PDF 轉換器】，或改用外部瀏覽器開啟即可存 PDF`」。");
     lines.push("- **情況 B（支援 Python 執行與檔案下載，如 ChatGPT Code Interpreter）**：請用 Python 繪製 **4 張高解析度繁體中文圖表**並打包輸出可直接下載的 `.html`（或 `.pdf`）完整研究報告文件檔，同時於對話中提供精華摘要。");
     lines.push("- **情況 C（純文字環境）**：請輸出完整 **8 大章節專業 Markdown**（含完整表格與 Mermaid 圖表），並於文末附上可獨立存成 `.html`（瀏覽器雙擊即看含 4 圖與一鍵存 PDF）的完整單檔 HTML 程式碼。");
     return lines.join("\n");
@@ -705,7 +705,7 @@
 
     lines.push("");
     lines.push("## 跨 AI 軟體自適應成檔規範（請自動偵測你所在環境並擇一執行）");
-    lines.push("- **情況 A（Gemini Canvas / Claude Artifact 等支援互動預覽環境）**：請直接產出**單檔自包含 HTML 機構級 PK 決策報告**，採用 Quiet Luxury 靜奢排版（白底 `#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`、琥珀金勝出高亮），內嵌 Chart.js 或 SVG 繪製上述 **4 張真實數據圖表**，支援 `@media print` A4 分頁與一鍵「列印／存成 PDF」按鈕。");
+    lines.push("- **情況 A（Gemini Canvas / Claude Artifact 等支援互動預覽環境）**：請直接產出**單檔自包含 HTML 機構級 PK 決策報告**，預設採用 **Quiet Luxury 淺色紙本排版（白底 `#FFFFFF`／暖白 `#F6F5F1`、`#FAF9F6`、深墨字 `#141518`、1px 細灰線、台股紅漲 `#e11d48`／綠跌 `#059669`、琥珀金勝出高亮）並附一鍵深淺主題切換鈕**。上述 **4 張真實數據圖表**優先採用**原生高解析度內嵌 SVG**（若使用 Chart.js，必須同時掛載 `beforeprint` 事件將 `<canvas>` 轉為靜態圖，避免列印 PDF 時空白）；支援 `@media print` A4 分頁防切斷樣式（`break-inside: avoid`）。頂部「列印／存成 PDF」按鈕須實作為**「沙盒智慧偵測列印鈕」**：點擊時偵測若處於受限 `iframe`（`window.self !== window.top`），除嘗試呼叫 `window.print()` 外，**立即彈出頁內提示條**提醒：「`若 Gemini 預覽環境限制列印，請點右上角「複製程式碼」貼至【研報轉 PDF 轉換器】，或改用外部瀏覽器開啟即可存 PDF`」。");
     lines.push("- **情況 B（ChatGPT / 具備 Python 檔案輸出工具環境）**：請繪製 **4 張高解析度繁體中文圖表**並打包生成可直接下載的獨立 `.html`（或 `.pdf`）完整研究報告文件檔，同時於對話中提供 IC 裁決精華摘要。");
     lines.push("- **情況 C（純文字介面）**：請以嚴謹的 **7 大章節專業 Markdown 表格 ＋ Mermaid 圖表**完整輸出。");
     lines.push("- **誠實與合規底線**：嚴格禁止捏造任何未提供之目標價、法人預估 EPS 或不存在之財報數字；凡屬外部推論或情境假設必須明確標註。");

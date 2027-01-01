@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="googlebot" content="noindex, nofollow, noarchive" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="color-scheme" content="dark light" />
+  <script>
+    (function () {
+      var mode = 'dark';
+      try {
+        var own = localStorage.getItem('tw_fund_theme');
+        if (own === 'light' || own === 'dark') {
+          mode = own;
+        } else {
+          var sis = localStorage.getItem('tw_v25_theme');
+          if (sis === 'light' || sis === 'dark') mode = sis;
+        }
+      } catch (_e) {}
+      var root = document.documentElement;
+      if (mode === 'light') root.classList.remove('dark');
+      else root.classList.add('dark');
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.setAttribute('content', mode === 'light' ? 'light' : 'dark');
+      var tc = document.querySelector('meta[name="theme-color"]');
+      if (tc) tc.setAttribute('content', mode === 'light' ? '#F6F5F1' : '#090A0D');
+    })();
+  </script>
+  <title>外資研報閱讀＆真 PDF 輸出神器 v2.3.1｜tw-fundamental-lab</title>
+  <meta name="theme-color" content="#090A0D" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111318'/%3E%3Crect x='1' y='1' width='62' height='62' rx='13' fill='none' stroke='%2323262F' stroke-width='2'/%3E%3Crect x='16' y='14' width='32' height='36' rx='4' fill='none' stroke='%23F3F4F6' stroke-width='3'/%3E%3Cline x1='22' y1='24' x2='42' y2='24' stroke='%23F3F4F6' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='22' y1='32' x2='42' y2='32' stroke='%23949BA8' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='22' y1='40' x2='34' y2='40' stroke='%23e11d48' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '"Noto Sans TC"', '"PingFang TC"', '"Microsoft JhengHei"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --surface-page: #F6F5F1;
+      --surface-card: #FFFFFF;
+      --surface-subtle: #EFECE4;
+      --border-soft: #E6E4DD;
+      --text-main: #141518;
+      --text-muted: #575B66;
+    }
+    html.dark {
+      color-scheme: dark;
+      --surface-page: #090A0D;
+      --surface-card: #111318;
+      --surface-subtle: #171A21;
+      --border-soft: #23262F;
+      --text-main: #F3F4F6;
+      --text-muted: #949BA8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+      background-color: var(--surface-page);
+      color: var(--text-main);
+      font-feature-settings: "tnum" 1;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+    .ql-card {
+      background-color: var(--surface-card);
+      border: 1px solid var(--border-soft);
+      box-shadow: 0 1px 2px rgba(20, 21, 24, 0.03);
+    }
+    html.dark .ql-card { box-shadow: none; }
+    .scroll-thin::-webkit-scrollbar { height: 6px; width: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(148, 155, 168, 0.35); border-radius: 9999px; }
+    #printMirrorRoot { display: none; }
+    #reportPreviewFrame {
+      width: 100%;
+      border: 0;
+      display: block;
+      background: #FFFFFF;
+      min-height: 520px;
+    }
+    @media (min-width: 640px) {
+      #reportPreviewFrame { min-height: 680px; }
+    }
+    button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid rgba(217, 119, 6, 0.72);
+      outline-offset: 1px;
+    }
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      html, body {
+        background: #FFFFFF !important;
+        color: #141518 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+      }
+      .no-print { display: none !important; }
+      #printMirrorRoot {
+        display: block !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #printMirrorRoot.paper-print-mode,
+      #printMirrorRoot.paper-print-mode * {
+        background-color: transparent !important;
+        box-shadow: none !important;
+      }
+      #printMirrorRoot.paper-print-mode {
+        background: #FFFFFF !important;
+        color: #141518 !important;
+      }
+      #printMirrorRoot section,
+      #printMirrorRoot article,
+      #printMirrorRoot table,
+      #printMirrorRoot figure,
+      #printMirrorRoot .card,
+      #printMirrorRoot svg,
+      #printMirrorRoot img,
+      #printMirrorRoot .pdf-canvas-snapshot {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
+      #printMirrorRoot h1,
+      #printMirrorRoot h2,
+      #printMirrorRoot h3,
+      #printMirrorRoot h4 {
+        break-after: avoid !important;
+        page-break-after: avoid !important;
+      }
+      @page {
+        size: A4;
+        margin: 12mm;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased pb-10">
+
+  <!-- 外部應用殼層（列印 PDF 時透過 .no-print 完全隱藏） -->
+  <div id="appShell" class="no-print">
+    <header class="sticky top-0 z-30 border-b border-[#E6E4DD] dark:border-[#23262F] bg-[#FFFFFF]/95 dark:bg-[#111318]/95 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <a href="index.html"
+             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6E4DD] dark:border-[#23262F] bg-[#EFECE4]/80 dark:bg-[#171A21] hover:bg-[#E6E4DD] dark:hover:bg-[#23262F] text-xs font-medium whitespace-nowrap shrink-0 transition">
+            ← 返回主站
+          </a>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight truncate">
+              📄 外資研報閱讀＆真 PDF 輸出神器
+              <span class="ml-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border border-[#E6E4DD] dark:border-[#23262F] bg-[#EFECE4] dark:bg-[#171A21]">v2.3.1</span>
+            </h1>
+            <p class="text-[11px] text-[#575B66] dark:text-[#949BA8] truncate">破解 Gemini Canvas / Claude 沙盒列印封鎖 · Canvas 圖表快照防空白 · IndexedDB 私人書櫃</p>
+          </div>
+        </div>
+        <button id="themeToggleBtn" type="button" aria-label="切換深淺色主題"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium bg-[#FFFFFF] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:bg-[#EFECE4] dark:hover:bg-[#23262F] transition whitespace-nowrap shrink-0">
+          <span id="themeIcon">☀️</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4">
+
+      <!-- 1. 極速貼上與匯入面板 -->
+      <section class="ql-card rounded-2xl p-3.5 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="space-y-0.5">
+            <h2 class="text-xs sm:text-sm font-bold">步驟 1｜貼上 AI 產出之 HTML 研究報告</h2>
+            <p class="text-[11px] text-[#575B66] dark:text-[#949BA8]">支援直接貼上完整 <code>&lt;!DOCTYPE html&gt;</code> 或含 <code>```html</code> 圍欄之程式碼區塊，系統會自動剝除標記並即時渲染。</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btnPasteRender" type="button"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 min-h-[34px] rounded-lg bg-[#141518] dark:bg-[#F3F4F6] text-[#F6F5F1] dark:text-[#090A0D] hover:opacity-90 text-xs font-semibold transition whitespace-nowrap">
+              📋 一鍵讀取剪貼簿並渲染
+            </button>
+            <label for="fileImportInput"
+                   class="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:bg-[#E6E4DD] dark:hover:bg-[#23262F] text-xs font-medium cursor-pointer transition whitespace-nowrap">
+              📂 匯入 .html 檔
+            </label>
+            <input id="fileImportInput" type="file" accept=".html,.htm,.txt,text/html,text/plain" class="sr-only" />
+          </div>
+        </div>
+
+        <label for="htmlInput" class="sr-only">貼上 HTML 研究報告原始碼</label>
+        <textarea id="htmlInput" rows="6"
+                  placeholder="在此貼上 Gemini Canvas / Claude Artifact / ChatGPT 產出的 HTML 程式碼（支援自動剝除 ```html ... ``` 圍欄）…"
+                  class="w-full p-3 rounded-xl bg-[#F6F5F1] dark:bg-[#090A0D] border border-[#E6E4DD] dark:border-[#23262F] text-xs font-mono leading-relaxed focus:border-amber-600/60 dark:focus:border-amber-400/50 transition resize-y"></textarea>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btnRenderInput" type="button"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 min-h-[32px] rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition whitespace-nowrap">
+              ▶️ 渲染報告
+            </button>
+            <button id="btnClearInput" type="button"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:bg-[#E6E4DD] dark:hover:bg-[#23262F] text-xs font-medium transition whitespace-nowrap">
+              🧹 清空
+            </button>
+          </div>
+          <span id="currentReportMeta" class="text-[11px] font-mono text-[#575B66] dark:text-[#949BA8] truncate max-w-full">尚未載入報告</span>
+        </div>
+      </section>
+
+      <!-- 2. 四大實戰輸出工具列 -->
+      <section class="ql-card rounded-2xl p-3 sm:p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnPrintPdf" type="button" disabled
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-xl bg-[#141518] dark:bg-[#F3F4F6] text-[#F6F5F1] dark:text-[#090A0D] hover:opacity-90 disabled:opacity-40 text-xs font-bold transition whitespace-nowrap">
+            🖨️ 一鍵存成 PDF
+          </button>
+          <button id="btnPaperMode" type="button" aria-pressed="false" disabled
+                  class="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:border-amber-500/40 disabled:opacity-40 text-xs font-semibold transition whitespace-nowrap">
+            ☀️ 白底紙本模式
+          </button>
+          <button id="btnDownloadHtml" type="button" disabled
+                  class="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:border-amber-500/40 disabled:opacity-40 text-xs font-semibold transition whitespace-nowrap">
+            💾 下載獨立 .html
+          </button>
+          <button id="btnSaveBookshelf" type="button" disabled
+                  class="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-40 text-xs font-semibold transition whitespace-nowrap">
+            📚 收藏進書櫃
+          </button>
+          <span class="hidden lg:inline-block ml-auto text-[11px] text-[#575B66] dark:text-[#949BA8]">
+            列印時自動隱藏所有工具列、並將 Canvas 圖表轉高解析度 PNG 快照防空白
+          </span>
+        </div>
+      </section>
+
+      <!-- 3. 私人研報書櫃（IndexedDB: tw_fund_reports_v1） -->
+      <section class="ql-card rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs sm:text-sm font-bold">📚 本機私人研報書櫃</h2>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] text-[#575B66] dark:text-[#949BA8]">IndexedDB</span>
+          </div>
+          <span id="bookshelfStats" class="text-[11px] font-mono text-[#575B66] dark:text-[#949BA8]">已收藏 0 篇 · 0 KB</span>
+        </div>
+        <div id="bookshelfList" class="space-y-1.5 max-h-60 overflow-y-auto scroll-thin">
+          <div class="text-xs text-[#575B66] dark:text-[#949BA8] py-2">尚無收藏報告（獨立存放於本機 IndexedDB <code>tw_fund_reports_v1</code>，不佔用 localStorage 5 MB 配額）。</div>
+        </div>
+      </section>
+
+      <!-- 4. 無沙盒研報預覽區 -->
+      <section class="ql-card rounded-2xl overflow-hidden">
+        <div class="px-3.5 py-2 border-b border-[#E6E4DD] dark:border-[#23262F] bg-[#EFECE4]/60 dark:bg-[#171A21] flex items-center justify-between gap-2">
+          <span id="previewTitleLabel" class="text-xs font-semibold truncate">研報即時預覽</span>
+          <span id="previewStatusBadge" class="text-[10px] font-mono text-[#575B66] dark:text-[#949BA8] shrink-0">待載入</span>
+        </div>
+        <div id="previewEmptyState" class="py-16 px-4 text-center space-y-2">
+          <div class="text-2xl">📑</div>
+          <p class="text-sm font-semibold">貼上任意外資級深度研究報告 HTML 即可在此檢視與存 PDF</p>
+          <p class="text-xs text-[#575B66] dark:text-[#949BA8]">完全無沙盒封鎖：點擊「🖨️ 一鍵存成 PDF」直接呼叫主視窗列印並套用 A4 防腰斬分頁規則。</p>
+        </div>
+        <iframe id="reportPreviewFrame" title="外資研報預覽" class="hidden"></iframe>
+      </section>
+    </main>
+
+    <!-- 頁內 Toast 提示（嚴禁 alert/confirm/prompt） -->
+    <div id="toastBox" role="status" aria-live="polite"
+         class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#141518] dark:bg-[#F3F4F6] text-[#F6F5F1] dark:text-[#090A0D] border border-[#23262F] dark:border-[#E6E4DD] text-xs font-semibold shadow-lg opacity-0 transition-opacity duration-200 max-w-[92vw] text-center">
+    </div>
+  </div>
+
+  <!-- 主文件列印鏡像容器（畫面隱藏，僅 @media print 顯示純淨研報本體） -->
+  <div id="printMirrorRoot" aria-hidden="true"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const DB_NAME = "tw_fund_reports_v1";
+      const DB_VERSION = 1;
+      const STORE_NAME = "reports";
+
+      let currentHtml = "";
+      let currentTitle = "";
+      let paperMode = false;
+      let toastTimer = null;
+      let pendingDeleteId = null;
+
+      function showToast(msg) {
+        const box = document.getElementById("toastBox");
+        if (!box) return;
+        box.textContent = String(msg || "");
+        box.classList.remove("opacity-0");
+        box.classList.add("opacity-100");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          box.classList.remove("opacity-100");
+          box.classList.add("opacity-0");
+        }, 3200);
+      }
+
+      function escHtml(v) {
+        return String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function formatBytes(bytes) {
+        const b = Number(bytes) || 0;
+        if (b < 1024) return `${b} B`;
+        if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+        return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      function todayLabel() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      }
+
+      function sanitizeFilename(name) {
+        const cleaned = String(name || "外資研究報告")
+          .replace(/[\\/:*?"<>|\r\n]+/g, "_")
+          .trim()
+          .slice(0, 64);
+        return cleaned || "外資研究報告";
+      }
+
+      // 自動剝除 Markdown code fence（```html ... ``` / ``` ... ```）
+      function stripCodeFences(raw) {
+        let s = String(raw || "").replace(/\r\n/g, "\n").trim();
+        if (!s) return "";
+
+        const fencedMatch = s.match(/```(?:html?|xml|svg)?[ \t]*\n([\s\S]*?)```/i);
+        if (fencedMatch && fencedMatch[1]) {
+          s = fencedMatch[1].trim();
+        } else {
+          s = s.replace(/^```(?:html?|xml|svg)?[ \t]*\n?/i, "").replace(/\n?```[ \t]*$/i, "").trim();
+        }
+
+        const doctypeIdx = s.search(/<!doctype\s+html/i);
+        const htmlIdx = s.search(/<html[\s>]/i);
+        const startIdx = doctypeIdx >= 0 ? doctypeIdx : htmlIdx;
+        if (startIdx > 0) {
+          s = s.slice(startIdx);
+        }
+        const endHtmlIdx = s.toLowerCase().lastIndexOf("</html>");
+        if (endHtmlIdx >= 0) {
+          s = s.slice(0, endHtmlIdx + 7);
+        }
+        return s.trim();
+      }
+
+      function extractTitle(htmlStr) {
+        try {
+          const doc = new DOMParser().parseFromString(htmlStr, "text/html");
+          const t = (doc.querySelector("title")?.textContent || "").trim();
+          if (t) return t.slice(0, 120);
+          const h1 = (doc.querySelector("h1")?.textContent || "").trim();
+          if (h1) return h1.slice(0, 120);
+        } catch (_e) {}
+        return `外資研究報告_${todayLabel()}`;
+      }
+
+      function applyTheme(mode) {
+        const m = mode === "light" ? "light" : "dark";
+        if (m === "light") document.documentElement.classList.remove("dark");
+        else document.documentElement.classList.add("dark");
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute("content", m);
+        const tc = document.querySelector('meta[name="theme-color"]');
+        if (tc) tc.setAttribute("content", m === "light" ? "#F6F5F1" : "#090A0D");
+        const icon = document.getElementById("themeIcon");
+        if (icon) icon.textContent = m === "light" ? "🌙" : "☀️";
+      }
+
+      function initTheme() {
+        let mode = "dark";
+        try {
+          const own = localStorage.getItem("tw_fund_theme");
+          const sis = localStorage.getItem("tw_v25_theme");
+          if (own === "light" || own === "dark") mode = own;
+          else if (sis === "light" || sis === "dark") mode = sis;
+        } catch (_e) {}
+        applyTheme(mode);
+        document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
+          const next = document.documentElement.classList.contains("dark") ? "light" : "dark";
+          try { localStorage.setItem("tw_fund_theme", next); } catch (_e) {}
+          applyTheme(next);
+        });
+      }
+
+      function setActionsEnabled(enabled) {
+        ["btnPrintPdf", "btnPaperMode", "btnDownloadHtml", "btnSaveBookshelf"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = !enabled;
+        });
+      }
+
+      function buildPaperOverrideCss() {
+        return `
+          html, body, main, article, section, header, footer, aside, div, nav {
+            background-color: #FFFFFF !important;
+            background-image: none !important;
+            box-shadow: none !important;
+          }
+          body, h1, h2, h3, h4, h5, h6, p, li, td, th, span, label, div, strong, b, small {
+            color: #141518 !important;
+            border-color: #D9D6CE !important;
+          }
+          table, th, td { background-color: #FFFFFF !important; border-color: #D9D6CE !important; }
+          thead th { background-color: #F6F5F1 !important; }
+          /* 保留台股紅漲綠跌語意強調色 */
+          .tw-up, .up, .bull, .positive, [data-dir="up"] { color: #e11d48 !important; }
+          .tw-down, .down, .bear, .negative, [data-dir="down"] { color: #059669 !important; }
+        `;
+      }
+
+      function applyPaperModeToFrame() {
+        const frame = document.getElementById("reportPreviewFrame");
+        const doc = frame?.contentDocument;
+        if (!doc || !doc.head) return;
+        const existing = doc.getElementById("ql-paper-override");
+        if (paperMode) {
+          const styleEl = existing || doc.createElement("style");
+          styleEl.id = "ql-paper-override";
+          styleEl.textContent = buildPaperOverrideCss();
+          if (!existing) doc.head.appendChild(styleEl);
+        } else if (existing) {
+          existing.remove();
+        }
+        const btn = document.getElementById("btnPaperMode");
+        if (btn) {
+          btn.setAttribute("aria-pressed", paperMode ? "true" : "false");
+          btn.className = paperMode
+            ? "inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-[#141518] text-[#F6F5F1] dark:bg-[#F3F4F6] dark:text-[#090A0D] border border-amber-500/50 text-xs font-bold transition whitespace-nowrap"
+            : "inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:border-amber-500/40 disabled:opacity-40 text-xs font-semibold transition whitespace-nowrap";
+          btn.textContent = paperMode ? "☀️ 白底紙本：已開啟" : "☀️ 白底紙本模式";
+        }
+      }
+
+      function autoResizeFrame() {
+        const frame = document.getElementById("reportPreviewFrame");
+        if (!frame || frame.classList.contains("hidden")) return;
+        try {
+          const doc = frame.contentDocument;
+          if (!doc || !doc.body) return;
+          const h = Math.max(doc.documentElement.scrollHeight || 0, doc.body.scrollHeight || 0, 560);
+          frame.style.height = `${Math.min(h + 24, 16000)}px`;
+        } catch (_e) {}
+      }
+
+      function renderHtmlReport(rawInput, sourceLabel = "貼上內容") {
+        const cleaned = stripCodeFences(rawInput);
+        if (!cleaned || (!cleaned.includes("<") && !cleaned.includes(">"))) {
+          showToast("內容似乎不是有效的 HTML，請確認已貼上完整報告程式碼");
+          return false;
+        }
+        currentHtml = cleaned;
+        currentTitle = extractTitle(cleaned);
+
+        const emptyEl = document.getElementById("previewEmptyState");
+        const frame = document.getElementById("reportPreviewFrame");
+        if (emptyEl) emptyEl.classList.add("hidden");
+        if (frame) {
+          frame.classList.remove("hidden");
+          frame.srcdoc = cleaned;
+          frame.onload = () => {
+            applyPaperModeToFrame();
+            autoResizeFrame();
+            setTimeout(autoResizeFrame, 450);
+          };
+        }
+
+        const bytes = new Blob([cleaned], { type: "text/html" }).size;
+        const metaEl = document.getElementById("currentReportMeta");
+        if (metaEl) metaEl.textContent = `已載入：${currentTitle}（${formatBytes(bytes)}）`;
+        const titleLbl = document.getElementById("previewTitleLabel");
+        if (titleLbl) titleLbl.textContent = currentTitle;
+        const badge = document.getElementById("previewStatusBadge");
+        if (badge) badge.textContent = `${sourceLabel} · ${formatBytes(bytes)}`;
+
+        setActionsEnabled(true);
+        showToast(`✅ 已成功渲染「${currentTitle}」`);
+        return true;
+      }
+
+      // 列印前將 iframe 內所有 <canvas> 轉高解析度 PNG <img> 快照，並寫入主文件 #printMirrorRoot 呼叫 window.print()
+      function prepareAndPrintPdf() {
+        if (!currentHtml) {
+          showToast("請先貼上或匯入 HTML 報告");
+          return;
+        }
+        const frame = document.getElementById("reportPreviewFrame");
+        const mirror = document.getElementById("printMirrorRoot");
+        if (!frame || !mirror) return;
+
+        const restoredCanvases = [];
+        const injectedSnapshots = [];
+        let printStyleEl = null;
+        const origTitle = document.title;
+
+        const cleanupAfterPrint = () => {
+          window.removeEventListener("afterprint", cleanupAfterPrint);
+          document.title = origTitle;
+          mirror.innerHTML = "";
+          mirror.classList.remove("paper-print-mode");
+          if (printStyleEl) { printStyleEl.remove(); printStyleEl = null; }
+          injectedSnapshots.forEach((img) => img.remove());
+          restoredCanvases.forEach(({ canvas, prevDisplay }) => {
+            canvas.style.display = prevDisplay;
+          });
+        };
+
+        try {
+          const doc = frame.contentDocument;
+          if (!doc || !doc.body) {
+            showToast("預覽尚未完成載入，請稍後再試");
+            return;
+          }
+
+          // 1. 將每個 <canvas> 轉成靜態 PNG <img> 快照，徹底解決列印 PDF 時圖表變空白
+          const canvases = Array.from(doc.querySelectorAll("canvas"));
+          canvases.forEach((canvas) => {
+            try {
+              const dataUrl = canvas.toDataURL("image/png");
+              const img = doc.createElement("img");
+              img.className = "pdf-canvas-snapshot";
+              img.src = dataUrl;
+              img.alt = canvas.getAttribute("aria-label") || "圖表快照";
+              const rect = canvas.getBoundingClientRect();
+              img.style.width = rect.width ? `${Math.round(rect.width)}px` : "100%";
+              img.style.maxWidth = "100%";
+              img.style.height = "auto";
+              img.style.display = "block";
+              img.style.margin = "0 auto";
+              canvas.parentNode?.insertBefore(img, canvas.nextSibling);
+              injectedSnapshots.push(img);
+              restoredCanvases.push({ canvas, prevDisplay: canvas.style.display });
+              canvas.style.display = "none";
+            } catch (_e) {}
+          });
+
+          // 2. 蒐集報告內 <style> 並套用分頁保護（break-inside: avoid）
+          const collectedCss = [];
+          doc.querySelectorAll("style").forEach((st) => {
+            if (st.id === "ql-paper-override") return;
+            collectedCss.push(st.textContent || "");
+          });
+          printStyleEl = document.createElement("style");
+          printStyleEl.id = "activePrintReportStyle";
+          printStyleEl.textContent = `@media print { ${collectedCss.join("\n")} ${paperMode ? buildPaperOverrideCss() : ""} }`;
+          document.head.appendChild(printStyleEl);
+
+          // 3. 將去腳本之純淨 DOM（含原生 SVG 與 PNG <img> 快照）鏡像至主文件列印根節點
+          const clonedBody = doc.body.cloneNode(true);
+          clonedBody.querySelectorAll("script, canvas").forEach((n) => n.remove());
+          mirror.innerHTML = clonedBody.innerHTML;
+          if (paperMode) mirror.classList.add("paper-print-mode");
+          else mirror.classList.remove("paper-print-mode");
+
+          // 4. 暫切 document.title 作為 PDF 預設檔名，並以無沙盒主文件呼叫 window.print()
+          document.title = sanitizeFilename(currentTitle);
+          window.addEventListener("afterprint", cleanupAfterPrint);
+          window.print();
+          // 防止部分行動瀏覽器未觸發 afterprint 造成 DOM 殘留
+          setTimeout(cleanupAfterPrint, 1800);
+        } catch (err) {
+          cleanupAfterPrint();
+          showToast(`列印準備失敗：${err?.message || err}`);
+        }
+      }
+
+      function downloadStandaloneHtml() {
+        if (!currentHtml) return;
+        const fname = `${sanitizeFilename(currentTitle)}_${todayLabel()}.html`;
+        const blob = new Blob([currentHtml], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`💾 已下載「${fname}」`);
+      }
+
+      // ---------------------------------------------------------------------
+      // IndexedDB 私人研報書櫃（獨立資料庫 tw_fund_reports_v1，絕不寫 localStorage）
+      // ---------------------------------------------------------------------
+
+      function openReportsDb() {
+        return new Promise((resolve, reject) => {
+          if (typeof indexedDB === "undefined") {
+            reject(new Error("此瀏覽器不支援 IndexedDB"));
+            return;
+          }
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
+              store.createIndex("createdAt", "createdAt", { unique: false });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error("IndexedDB 開啟失敗"));
+        });
+      }
+
+      async function saveReportToDb() {
+        if (!currentHtml) return;
+        try {
+          const db = await openReportsDb();
+          const bytes = new Blob([currentHtml], { type: "text/html" }).size;
+          const record = {
+            id: `rpt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            title: currentTitle || `外資研究報告_${todayLabel()}`,
+            dateLabel: todayLabel(),
+            html: currentHtml,
+            bytes,
+            createdAt: Date.now(),
+          };
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(record);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+          showToast(`📚 已收藏「${record.title}」至私人研報書櫃`);
+          await refreshBookshelf();
+        } catch (err) {
+          showToast(`收藏失敗：${err?.message || err}`);
+        }
+      }
+
+      async function getAllReportsFromDb() {
+        const db = await openReportsDb();
+        const items = await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const req = tx.objectStore(STORE_NAME).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+        db.close();
+        items.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+        return items;
+      }
+
+      async function deleteReportFromDb(id) {
+        const db = await openReportsDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          tx.objectStore(STORE_NAME).delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      }
+
+      async function refreshBookshelf() {
+        const listEl = document.getElementById("bookshelfList");
+        const statsEl = document.getElementById("bookshelfStats");
+        if (!listEl || !statsEl) return;
+        try {
+          const items = await getAllReportsFromDb();
+          const totalBytes = items.reduce((acc, it) => acc + (Number(it.bytes) || 0), 0);
+          statsEl.textContent = `已收藏 ${items.length} 篇 · ${formatBytes(totalBytes)}`;
+          if (!items.length) {
+            listEl.innerHTML = `<div class="text-xs text-[#575B66] dark:text-[#949BA8] py-2">尚無收藏報告（獨立存放於本機 IndexedDB <code>${DB_NAME}</code>，不佔用 localStorage 5 MB 配額）。</div>`;
+            return;
+          }
+          listEl.innerHTML = items.map((it) => {
+            const isConfirm = pendingDeleteId === it.id;
+            return `
+              <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F6F5F1] dark:bg-[#090A0D] border border-[#E6E4DD] dark:border-[#23262F]">
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold truncate">${escHtml(it.title)}</div>
+                  <div class="text-[10px] font-mono text-[#575B66] dark:text-[#949BA8]">${escHtml(it.dateLabel || "")} · ${formatBytes(it.bytes)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" data-open-id="${escHtml(it.id)}"
+                          class="px-2.5 py-1 rounded-lg bg-[#FFFFFF] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] hover:border-amber-500/40 text-[11px] font-semibold transition whitespace-nowrap">
+                    開啟檢視
+                  </button>
+                  ${isConfirm
+                    ? `<button type="button" data-confirm-del="${escHtml(it.id)}" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold transition whitespace-nowrap">確認刪除</button>
+                       <button type="button" data-cancel-del="${escHtml(it.id)}" class="px-2 py-1 rounded-lg bg-[#EFECE4] dark:bg-[#171A21] border border-[#E6E4DD] dark:border-[#23262F] text-[11px] transition whitespace-nowrap">取消</button>`
+                    : `<button type="button" data-del-id="${escHtml(it.id)}" class="px-2 py-1 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-medium transition whitespace-nowrap">刪除</button>`
+                  }
+                </div>
+              </div>`;
+          }).join("");
+
+          listEl.querySelectorAll("[data-open-id]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const target = items.find((x) => x.id === btn.getAttribute("data-open-id"));
+              if (!target) return;
+              const inputEl = document.getElementById("htmlInput");
+              if (inputEl) inputEl.value = target.html;
+              renderHtmlReport(target.html, "書櫃");
+              document.getElementById("reportPreviewFrame")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
+          });
+          listEl.querySelectorAll("[data-del-id]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              pendingDeleteId = btn.getAttribute("data-del-id");
+              refreshBookshelf();
+            });
+          });
+          listEl.querySelectorAll("[data-cancel-del]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              pendingDeleteId = null;
+              refreshBookshelf();
+            });
+          });
+          listEl.querySelectorAll("[data-confirm-del]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const id = btn.getAttribute("data-confirm-del");
+              pendingDeleteId = null;
+              try {
+                await deleteReportFromDb(id);
+                showToast("🗑️ 已從私人研報書櫃刪除");
+                await refreshBookshelf();
+              } catch (err) {
+                showToast(`刪除失敗：${err?.message || err}`);
+              }
+            });
+          });
+        } catch (err) {
+          statsEl.textContent = "無法讀取";
+          listEl.innerHTML = `<div class="text-xs text-rose-500 py-2">IndexedDB 讀取失敗：${escHtml(err?.message || err)}</div>`;
+        }
+      }
+
+      function bindEvents() {
+        const inputEl = document.getElementById("htmlInput");
+
+        document.getElementById("btnPasteRender")?.addEventListener("click", async () => {
+          try {
+            if (!navigator.clipboard?.readText) throw new Error("瀏覽器不支援自動讀取剪貼簿");
+            const txt = await navigator.clipboard.readText();
+            if (!txt.trim()) {
+              showToast("剪貼簿目前是空的，請先複製 AI 報告 HTML 程式碼");
+              inputEl?.focus();
+              return;
+            }
+            if (inputEl) inputEl.value = txt;
+            renderHtmlReport(txt, "剪貼簿");
+          } catch (_e) {
+            showToast("無法自動讀取剪貼簿（權限受限），請直接於下方文字框按 Ctrl+V / 長按貼上");
+            inputEl?.focus();
+          }
+        });
+
+        document.getElementById("btnRenderInput")?.addEventListener("click", () => {
+          const val = inputEl?.value || "";
+          renderHtmlReport(val, "手動貼上");
+        });
+
+        document.getElementById("btnClearInput")?.addEventListener("click", () => {
+          if (inputEl) inputEl.value = "";
+          currentHtml = "";
+          currentTitle = "";
+          const frame = document.getElementById("reportPreviewFrame");
+          const emptyEl = document.getElementById("previewEmptyState");
+          if (frame) { frame.classList.add("hidden"); frame.srcdoc = ""; }
+          if (emptyEl) emptyEl.classList.remove("hidden");
+          const metaEl = document.getElementById("currentReportMeta");
+          if (metaEl) metaEl.textContent = "尚未載入報告";
+          const titleLbl = document.getElementById("previewTitleLabel");
+          if (titleLbl) titleLbl.textContent = "研報即時預覽";
+          const badge = document.getElementById("previewStatusBadge");
+          if (badge) badge.textContent = "待載入";
+          setActionsEnabled(false);
+          showToast("已清空輸入框與預覽");
+        });
+
+        document.getElementById("fileImportInput")?.addEventListener("change", (ev) => {
+          const file = ev.target?.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const content = String(reader.result || "");
+            if (inputEl) inputEl.value = content;
+            renderHtmlReport(content, "匯入檔案");
+          };
+          reader.onerror = () => showToast("檔案讀取失敗");
+          reader.readAsText(file, "utf-8");
+          ev.target.value = "";
+        });
+
+        document.getElementById("btnPrintPdf")?.addEventListener("click", prepareAndPrintPdf);
+        document.getElementById("btnPaperMode")?.addEventListener("click", () => {
+          paperMode = !paperMode;
+          applyPaperModeToFrame();
+          showToast(paperMode ? "☀️ 已切換為白底紙本模式（保留紅漲綠跌強調色）" : "已還原報告原始配色");
+        });
+        document.getElementById("btnDownloadHtml")?.addEventListener("click", downloadStandaloneHtml);
+        document.getElementById("btnSaveBookshelf")?.addEventListener("click", saveReportToDb);
+      }
+
+      initTheme();
+      bindEvents();
+      refreshBookshelf();
+    })();
+  </script>
+</body>
+</html>

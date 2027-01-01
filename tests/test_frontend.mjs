@@ -668,3 +668,57 @@ test("64. #stockModal exposes +PK toggle button matching v2.3 compact mobile lab
   assert.ok(appJs.includes("✓ 已入PK"));
   assert.ok(appJs.includes("✓PK"));
 });
+
+// --- v2.3.1 外資研報閱讀＆真 PDF 輸出神器 ＋ 沙盒列印防呆測試 ---
+
+test("65. Both deep research prompts enforce light paper default, SVG/beforeprint, and sandbox-smart print button", () => {
+  const deep = EX.buildDeepResearchPrompt(DEMO.details["2330"]);
+  const pk = EX.buildComparePkPrompt([DEMO.details["2330"], DEMO.details["8996"]]);
+  for (const [label, p] of [["deep", deep], ["pk", pk]]) {
+    for (const marker of [
+      "Quiet Luxury 淺色紙本排版",
+      "#FFFFFF",
+      "#F6F5F1",
+      "一鍵深淺主題切換鈕",
+      "原生高解析度內嵌 SVG",
+      "beforeprint",
+      "沙盒智慧偵測列印鈕",
+      "window.self !== window.top",
+      "若 Gemini 預覽環境限制列印",
+      "研報轉 PDF 轉換器",
+      "break-inside: avoid",
+    ]) {
+      assert.ok(p.includes(marker), `[${label}] Missing marker: ${marker}`);
+    }
+    assert.equal(/\bundefined\b/.test(p), false, `[${label}] must not contain undefined`);
+    assert.equal(/\bNaN\b/.test(p), false, `[${label}] must not contain NaN`);
+  }
+});
+
+test("66. report-pdf.html exists with noindex, code-fence stripping, print isolation, and IndexedDB tw_fund_reports_v1", () => {
+  const reportPdfPath = path.join(ROOT, "report-pdf.html");
+  assert.ok(fs.existsSync(reportPdfPath), "Missing report-pdf.html");
+  const rHtml = fs.readFileSync(reportPdfPath, "utf8");
+  assert.match(rHtml, /<meta[^>]*name="robots"[^>]*noindex,\s*nofollow,\s*noarchive/i);
+  assert.ok(rHtml.includes('const DB_NAME = "tw_fund_reports_v1"'));
+  assert.ok(rHtml.includes("function stripCodeFences("));
+  assert.ok(rHtml.includes(".no-print"));
+  assert.ok(rHtml.includes("break-inside: avoid"));
+  assert.ok(rHtml.includes("toDataURL(\"image/png\")"));
+  assert.ok(rHtml.includes("#printMirrorRoot"));
+  assert.ok(rHtml.includes("btnPaperMode"));
+  assert.ok(rHtml.includes("btnDownloadHtml"));
+  assert.ok(rHtml.includes("btnSaveBookshelf"));
+  // 確保嚴格不使用 localStorage 存報告內容（僅允許讀寫 tw_fund_theme / 唯讀 tw_v25_theme）
+  const lsWrites = [...rHtml.matchAll(/localStorage\.setItem\(([^,]+)/g)].map((m) => m[1].trim());
+  assert.deepEqual(lsWrites, ['"tw_fund_theme"'], `Unexpected localStorage writes: ${lsWrites.join(",")}`);
+  // 無行內 onclick 或原生彈窗
+  assert.doesNotMatch(rHtml, /\bonclick\s*=/i);
+  assert.doesNotMatch(rHtml, /\b(alert|confirm|prompt)\s*\(/);
+});
+
+test("67. index.html exposes 📄 研報轉PDF link pointing to report-pdf.html", () => {
+  assert.ok(html.includes('href="report-pdf.html"'));
+  assert.ok(html.includes("📄 研報轉PDF"));
+});
+
