@@ -1866,9 +1866,11 @@
         </section>`
       : "";
 
+    const atlasUrl = safeHttpUrl(`https://traderdreamk.github.io/tw-industry-atlas/?tab=stock&stock=${encodeURIComponent(d.c)}`);
     const metaPillsHtml = `
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${d.m === "TWSE" ? "上市" : "上櫃"} · ${escHtml(d.in)}</span>
+        ${atlasUrl ? `<a id="modalAtlasLink" href="${atlasUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full border border-[#E6E4DD] dark:border-[#23262F] bg-[#EFECE4]/90 dark:bg-[#171A21] hover:border-amber-500/45 text-[#141518] dark:text-[#F3F4F6] font-semibold transition whitespace-nowrap">🗺️ 產業上下游</a>` : ""}
         ${d.el === 1 ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 font-bold">👑 業績主升段標竿</span>` : ""}
         ${d.fx ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold">⚠️ 彈性面額 ${escHtml(d.par_l)}</span>` : ""}
         ${d.spl ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">已還原分割/配股</span>` : ""}

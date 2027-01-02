@@ -1045,6 +1045,11 @@ def self_eps_period_to_qk(period_norm: str, period: str = "") -> str:
         s = str(raw or "").strip()
         if not s:
             continue
+        # 跨年雙月累計（如 115-12~116-01 / 115年12月~116年1月）橫跨兩年度與兩季，不可硬塞單季對帳
+        if "~" in s or "～" in s:
+            years_found = {int(x) for x in re.findall(r"(?<!\d)(\d{2,4})(?=[-年/])", s)}
+            if len(years_found) >= 2:
+                return ""
         m_q = re.search(r"(\d{2,4})[-年/\s]*(?:Q([1-4])|第([1-4一二三四])季)", s, re.I)
         if m_q:
             yr = int(m_q.group(1))

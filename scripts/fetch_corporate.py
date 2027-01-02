@@ -421,17 +421,27 @@ def _extract_period_and_span(block: str, fallback_ym: str = "") -> tuple[str, st
       2 = 雙月累計（×1.5 換算單季）
       3 = 單季自結（×1.0 直接比對）
     """
-    # 1. 優先比對雙月區間（115年10~11月 / 115年10至11月 / 115/10~11 / 115/10-11）
-    m_bi_zh = re.search(r"(\d{2,3})\s*年\s*(\d{1,2})\s*[~～至\-]\s*(?:\d{2,3}\s*年\s*)?(\d{1,2})\s*月", block)
+    # 1. 優先比對雙月區間（115年10~11月 / 115年12月~116年1月 / 115/10~11 / 115/12~116/1）
+    m_bi_zh = re.search(
+        r"(\d{2,3})\s*年\s*(\d{1,2})\s*月?\s*[~～至\-]\s*(?:(\d{2,3})\s*年\s*)?(\d{1,2})\s*月",
+        block,
+    )
     if m_bi_zh:
-        y, m1, m2 = m_bi_zh.group(1), int(m_bi_zh.group(2)), int(m_bi_zh.group(3))
-        if 1 <= m1 <= 12 and 1 <= m2 <= 12 and m1 != m2:
-            return (f"{y}年{m1}~{m2}月", f"{y}-{m1:02d}-{m2:02d}", 2)
-    m_bi_sl = re.search(r"(?<!\d)(\d{2,3})/(\d{1,2})\s*[~～至\-]\s*(?:\d{2,3}/)?(\d{1,2})(?!\s*/\s*\d)", block)
+        y1, m1, y2, m2 = m_bi_zh.group(1), int(m_bi_zh.group(2)), m_bi_zh.group(3), int(m_bi_zh.group(4))
+        if 1 <= m1 <= 12 and 1 <= m2 <= 12 and (m1 != m2 or (y2 and y2 != y1)):
+            if y2 and y2 != y1:
+                return (f"{y1}年{m1}月~{y2}年{m2}月", f"{y1}-{m1:02d}~{y2}-{m2:02d}", 2)
+            return (f"{y1}年{m1}~{m2}月", f"{y1}-{m1:02d}-{m2:02d}", 2)
+    m_bi_sl = re.search(
+        r"(?<!\d)(\d{2,3})/(\d{1,2})\s*[~～至\-]\s*(?:(\d{2,3})/)?(\d{1,2})(?!\s*/\s*\d)",
+        block,
+    )
     if m_bi_sl:
-        y, m1, m2 = m_bi_sl.group(1), int(m_bi_sl.group(2)), int(m_bi_sl.group(3))
-        if 1 <= m1 <= 12 and 1 <= m2 <= 12 and m1 != m2:
-            return (f"{y}/{m1}~{m2}", f"{y}-{m1:02d}-{m2:02d}", 2)
+        y1, m1, y2, m2 = m_bi_sl.group(1), int(m_bi_sl.group(2)), m_bi_sl.group(3), int(m_bi_sl.group(4))
+        if 1 <= m1 <= 12 and 1 <= m2 <= 12 and (m1 != m2 or (y2 and y2 != y1)):
+            if y2 and y2 != y1:
+                return (f"{y1}/{m1}~{y2}/{m2}", f"{y1}-{m1:02d}~{y2}-{m2:02d}", 2)
+            return (f"{y1}/{m1}~{m2}", f"{y1}-{m1:02d}-{m2:02d}", 2)
 
     # 2. 單月（支援 115年11月 及裸字串 115/11，負向環視排除 115/12/24 日期）
     m_mo_zh = re.search(r"(\d{2,3})\s*年\s*(\d{1,2})\s*月", block)

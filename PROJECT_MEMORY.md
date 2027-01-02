@@ -33,6 +33,13 @@
 - **雙深度 Prompt 沙盒防呆微調**：維持原有機構級專業章節與深度不變，僅微調 `buildDeepResearchPrompt()` 與 `buildComparePkPrompt()` 的「情況 A」為預設淺色紙本＋深淺切換鈕、**圖表防空白鐵律（嚴禁 `<canvas>`／外部 Chart.js CDN，強制純原生內嵌 `<svg viewBox="0 0 800 320">` 向量圖）**、以及頂部「沙盒智慧偵測列印鈕」（`window.self !== window.top` 即刻彈出頁內引導提示）。
 - **Android Chrome PDF 空白圖表根因修復**：實測 `1815` PDF 發現 `<canvas>` 轉 PNG 存在 `img.decode()` 未完成、`Chart.js` 動畫未定格、以及 `1800ms` 提早清空 `#printMirrorRoot` 三大競態；已將 `prepareAndPrintPdf()` 改為 `async`（`inst.stop(); inst.update("none")`、`await img.decode()`、雙 `requestAnimationFrame`、清理計時放寬至 `60000ms` 並強制白底去深色邊框）。
 
+## v2.3.2 2027 跨年防雷與 5 座研究站生態閉環（2027-01-02）
+- **2027 / 民國 116 跨年深度稽核與實質暗病修復**：
+  - `fetch_revenues.py`、`fetch_financials.py`、`common.py`（`TW_MARKET_HOLIDAYS` 與 `roc_to_ad_date`/`roc_ym_to_ad_ym`）經查 2027 跨年轉換皆正確。
+  - **抓出並修復 1 個跨年真暗病**：`fetch_corporate.py` 的 `_extract_period_and_span()` 遇跨年雙月自結 EPS（如 `115年12月~116年1月`）因首月後多出 `月` 字而匹配失敗、會誤落單月 `115年12月`（`span_months=1` 導致折季 EPS `×3.0` 放大 2 倍！）；且 `115/12~116/1` 會遺失次年 `116`。已修正支援可選 `月` 與雙年份 `period_norm = "115-12~116-01"`、`span_months=2`，並於 `build_fundamental.py` 的 `self_eps_period_to_qk()` 保護跨年雙月不硬塞單季對帳。
+  - 於 `tests/test_fundamental_engine.py` 新增 `TestV232CrossYear2027`（4 項 2027/民國 116 跨年測試）。
+- **5 座研究站統一導覽列 ＋ 體檢卡直連產業圖譜**：`index.html` 頂部生態列新增第 5 顆 `🗺️ 產業圖譜`（`tw-industry-atlas`）；`#stockModal` 體檢卡新增 `🗺️ 產業上下游`（`#modalAtlasLink`，直開 `?tab=stock&stock=${code}`），手機 `375×620` 頂列維持單排零切頂不爆框；零 `data/` 與 `__pycache__/` 異動，嚴格不連結他站交易日誌。
+
 ## 歷史版本摘要
 - `v1.0`：點時市值法 4 年河流、200 分桶、4 盞排雷燈、`biz_profiles` 補齊。
 - `v1.1`：`100dvh` 手機防切頂抽屜、營建現金流黃燈細化、RS 綜合排序、自結 EPS 驚喜度與 `ajax_t56sb12`。

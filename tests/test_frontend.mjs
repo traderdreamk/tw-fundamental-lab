@@ -246,17 +246,17 @@ test("27. Mobile stockModal & compareModal use 100dvh flex drawer CSS", () => {
   assert.match(html, /id="compareModalBody"[^>]*flex-1 min-h-0 overflow-y-auto overscroll-contain/);
 });
 
-test("28. v2.3 controls, version tags, and ?v=2.3 cache busting exist", () => {
+test("28. v2.3.2 controls, version tags, and ?v=2.3.2 cache busting exist", () => {
   const linkMatch = html.match(/<a[^>]*id="modalScreenerLink"[^>]*>/);
   assert.ok(linkMatch, "Missing #modalScreenerLink");
   assert.doesNotMatch(linkMatch[0], /\bhidden\b/);
   assert.match(html, /id="filterExcludeConstruction"[^>]*checked/);
   assert.ok(html.includes('id="filterStrongRs"'));
   assert.ok(html.includes('id="sortSelect"'));
-  assert.ok(html.includes("v2.3"));
-  assert.ok(html.includes("assets/demo_bundle.js?v=2.3"));
-  assert.ok(html.includes("assets/app.js?v=2.3"));
-  assert.equal(manifest.name.includes("v2.3"), true);
+  assert.ok(html.includes("v2.3.2"));
+  assert.ok(html.includes("assets/demo_bundle.js?v=2.3.2"));
+  assert.ok(html.includes("assets/app.js?v=2.3.2"));
+  assert.equal(manifest.name.includes("v2.3.2"), true);
 });
 
 test("29. Sticky first column class present in CSS and all tables", () => {
@@ -727,4 +727,13 @@ test("67. index.html exposes 📄 研報轉PDF link pointing to report-pdf.html"
   assert.ok(html.includes('href="report-pdf.html"'));
   assert.ok(html.includes("📄 研報轉PDF"));
 });
+
+test("68. v2.3.2 upgrades ecosystem nav to 5 research sites and adds #modalAtlasLink deep link", () => {
+  assert.ok(html.includes('href="https://traderdreamk.github.io/tw-industry-atlas/"'));
+  assert.ok(html.includes("🗺️ 產業圖譜"));
+  assert.ok(appJs.includes("id=\"modalAtlasLink\""));
+  assert.ok(appJs.includes("tw-industry-atlas/?tab=stock&stock="));
+  assert.ok(appJs.includes("🗺️ 產業上下游"));
+});
+
 

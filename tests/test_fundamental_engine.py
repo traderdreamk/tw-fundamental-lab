@@ -1148,6 +1148,57 @@ class TestV21Upgrades(unittest.TestCase):
             self.assertEqual(mtime, 0, f"{gz_p.name} gzip mtime must be 0")
 
 
+class TestV232CrossYear2027(unittest.TestCase):
+    def test_fetch_revenues_2027_jan_rollover_to_roc_115_12(self) -> None:
+        from datetime import datetime
+        m_jan = fr.iter_target_months(3, datetime(2027, 1, 2))
+        self.assertEqual(m_jan[-1], (2026, 12))
+        self.assertEqual(m_jan[-2], (2026, 11))
+        self.assertEqual(m_jan[-1][0] - 1911, 115)
+
+        m_feb = fr.iter_target_months(3, datetime(2027, 2, 5))
+        self.assertEqual(m_feb[-1], (2027, 1))
+        self.assertEqual(m_feb[-1][0] - 1911, 116)
+        self.assertEqual(common.roc_ym_to_ad_ym("11601"), "2027-01")
+        self.assertEqual(common.roc_ym_to_ad_ym("11512"), "2026-12")
+
+    def test_fetch_financials_2027_q4_and_roc_conversion(self) -> None:
+        from datetime import datetime
+        qs_jan = ff.iter_target_quarters(4, datetime(2027, 1, 2))
+        self.assertEqual(qs_jan[-1], (2026, 3))
+        qs_apr = ff.iter_target_quarters(4, datetime(2027, 4, 1))
+        self.assertEqual(qs_apr[-1], (2026, 4))
+        self.assertEqual(qs_apr[-1][0] - 1911, 115)
+        qs_may = ff.iter_target_quarters(4, datetime(2027, 5, 16))
+        self.assertEqual(qs_may[-1], (2027, 1))
+        self.assertEqual(qs_may[-1][0] - 1911, 116)
+
+    def test_self_eps_roc_116_and_cross_year_bimonthly(self) -> None:
+        # 民國 116 年單月與 115 年 12 月
+        self.assertEqual(fc._extract_period_and_span("期間：116年1月")[1:], ("116-01", 1))
+        self.assertEqual(fc._extract_period_and_span("116/01")[1:], ("116-01", 1))
+        self.assertEqual(fc._extract_period_and_span("115/12")[1:], ("115-12", 1))
+        # 跨年雙月累計（必須識別為 span_months=2，絕不可誤當單月 115年12月 ×3.0 放大 2 倍！）
+        p_raw_zh, p_norm_zh, span_zh = fc._extract_period_and_span("最近二個月(115年12月~116年1月)")
+        self.assertEqual((p_raw_zh, p_norm_zh, span_zh), ("115年12月~116年1月", "115-12~116-01", 2))
+        p_raw_sl, p_norm_sl, span_sl = fc._extract_period_and_span("115/12~116/1")
+        self.assertEqual((p_raw_sl, p_norm_sl, span_sl), ("115/12~116/1", "115-12~116-01", 2))
+        # self_eps_period_to_qk 正確對應與跨年雙月防誤塞
+        self.assertEqual(bf.self_eps_period_to_qk("116-01"), "2027-Q1")
+        self.assertEqual(bf.self_eps_period_to_qk("115-12"), "2026-Q4")
+        self.assertEqual(bf.self_eps_period_to_qk("116-Q1"), "2027-Q1")
+        self.assertEqual(bf.self_eps_period_to_qk("115-12~116-01", "115年12月~116年1月"), "")
+
+    def test_roc_116_dates_and_2027_river_continuity(self) -> None:
+        self.assertEqual(common.roc_to_ad_date("1160104"), "2027-01-04")
+        self.assertEqual(common.roc_to_ad_date("116/02/11"), "2027-02-11")
+        self.assertEqual(bf.latest_disclosed_quarter("2027-01-02"), (2026, 3))
+        self.assertEqual(bf.latest_disclosed_quarter("2027-03-31"), (2026, 4))
+        self.assertEqual(bf.latest_disclosed_quarter("2027-05-15"), (2027, 1))
+        self.assertIn("2027-01-01", common.TW_MARKET_HOLIDAYS)
+        self.assertIn("2027-12-24", common.TW_MARKET_HOLIDAYS)
+
+
 if __name__ == "__main__":
     unittest.main()
 
